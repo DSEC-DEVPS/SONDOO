@@ -9,6 +9,10 @@ import { Auth, messageErreur } from '../core/auth';
   template: `
     <div class="ecran">
       <section class="marque">
+        <div class="operateur">
+          <img src="logo-orange-mali.svg" alt="Orange" width="72" height="72" />
+          <span>Mali</span>
+        </div>
         <div class="logo">SONDOO</div>
         <h1>Vos sondages clients, de la base au reporting.</h1>
         <ul>
@@ -32,7 +36,10 @@ import { Auth, messageErreur } from '../core/auth';
   `,
   styles: `
     .ecran { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 5fr) minmax(360px, 4fr); }
-    .marque { background: #000; color: #fff; padding: 56px 64px; display: flex; flex-direction: column; justify-content: center; }
+    .marque { background: #000; color: #fff; padding: 56px 64px; display: flex; flex-direction: column; justify-content: center; position: relative; }
+    .operateur { position: absolute; top: 40px; left: 64px; display: flex; align-items: flex-end; gap: 10px; }
+    .operateur img { display: block; width: 72px; height: 72px; }
+    .operateur span { font-size: 22px; font-weight: 700; line-height: 1; padding-bottom: 6px; }
     .logo { font-size: 28px; font-weight: 700; letter-spacing: .06em; }
     .logo::after { content: ''; display: block; width: 48px; height: 6px; background: var(--orange); margin-top: 10px; }
     h1 { font-size: 40px; line-height: 1.1; margin: 48px 0 32px; max-width: 520px; }
@@ -42,7 +49,7 @@ import { Auth, messageErreur } from '../core/auth';
     .formulaire { background: #fff; display: grid; place-items: center; padding: 32px; }
     form { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 16px; }
     h2 { font-size: 26px; margin: 0; }
-    @media (max-width: 820px) { .ecran { grid-template-columns: 1fr; } .marque { padding: 32px; } h1 { font-size: 28px; margin: 24px 0; } }
+    @media (max-width: 820px) { .ecran { grid-template-columns: 1fr; } .marque { padding: 32px; } .operateur { position: static; margin-bottom: 32px; } h1 { font-size: 28px; margin: 24px 0; } }
   `,
 })
 export class Connexion {
