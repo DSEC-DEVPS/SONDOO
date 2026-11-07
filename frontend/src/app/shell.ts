@@ -74,9 +74,14 @@ function ecrirePreference(cle: string, v: boolean) {
   template: `
     <div class="layout" [class.replie]="replie()">
       <nav aria-label="Navigation principale">
-        <a class="logo" routerLink="/" aria-label="SONDOO, accueil">
-          <span class="marque">{{ replie() ? 'S' : 'SONDOO' }}</span>
-          @if (!replie()) { <span class="baseline">Sondages clients</span> }
+        <a class="logo" routerLink="/" aria-label="SONDOO, Orange Mali, accueil">
+          <img src="logo-orange-mali.svg" alt="" width="40" height="40" />
+          @if (!replie()) {
+            <span class="ident-logo">
+              <span class="marque">SONDOO</span>
+              <span class="baseline">Orange Mali · Sondages clients</span>
+            </span>
+          }
         </a>
 
         <div class="liens">
@@ -163,12 +168,13 @@ function ecrirePreference(cle: string, v: boolean) {
     nav { width: 248px; flex-shrink: 0; background: #000; color: #fff; display: flex; flex-direction: column;
       position: sticky; top: 0; height: 100vh; transition: width .15s; }
     .replie nav { width: 64px; }
-    .logo { display: block; text-decoration: none; padding: 22px 20px 18px; border-bottom: 1px solid #262626; }
-    .replie .logo { padding: 22px 0 18px; text-align: center; }
-    .marque { display: block; color: #fff; font-weight: 700; font-size: 22px; letter-spacing: .06em; }
-    .marque::after { content: ''; display: block; width: 32px; height: 4px; background: var(--orange); margin-top: 6px; }
-    .replie .marque::after { margin: 6px auto 0; width: 20px; }
-    .baseline { display: block; color: #999; font-size: 12px; margin-top: 8px; }
+    .logo { display: flex; align-items: center; gap: 12px; text-decoration: none; padding: 20px 16px 18px 20px; border-bottom: 1px solid #262626; }
+    .logo img { display: block; width: 40px; height: 40px; flex-shrink: 0; }
+    .replie .logo { justify-content: center; padding: 20px 0 18px; }
+    .replie .logo img { width: 36px; height: 36px; }
+    .ident-logo { min-width: 0; }
+    .marque { display: block; color: #fff; font-weight: 700; font-size: 20px; letter-spacing: .06em; line-height: 1.1; }
+    .baseline { display: block; color: #999; font-size: 11px; margin-top: 4px; white-space: nowrap; }
 
     .liens { flex: 1; overflow-y: auto; padding: 8px 0 12px; scrollbar-width: thin; scrollbar-color: #333 #000; }
     .grp { margin-top: 10px; }
