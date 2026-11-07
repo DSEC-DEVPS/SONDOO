@@ -100,7 +100,7 @@ const RESULTATS: Record<string, [string, string][]> = {
     }
   `,
   styles: `
-    .fiche { border: 1px solid var(--accent); border-radius: var(--radius); padding: 14px; background: var(--surface); margin-bottom: 16px; }
+    .fiche { border: 1px solid var(--border-fort); border-top: 4px solid var(--orange); padding: 18px; background: var(--surface); margin-bottom: 16px; }
     .tete { margin-bottom: 12px; }
     dl { display: grid; grid-template-columns: 120px 1fr; gap: 3px 8px; font-size: 13px; margin: 0 0 12px; }
     dt { color: var(--muted); }

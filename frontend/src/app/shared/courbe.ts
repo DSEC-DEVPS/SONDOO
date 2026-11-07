@@ -33,14 +33,14 @@ export interface Point { x: string; y: number | null; etiquette: string }
     svg { width: 100%; height: 220px; display: block; overflow: visible; }
     .grille { stroke: var(--border); stroke-width: 1; }
     .axe { fill: var(--muted); font-size: 11px; }
-    .trait { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+    .trait { fill: none; stroke: var(--orange-trait); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
     .viseur { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
     /* Un point est un trait de longueur nulle : il reste rond quand le graphique s'étire */
-    .point { stroke: var(--accent); stroke-width: 8; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+    .point { stroke: var(--orange-trait); stroke-width: 8; stroke-linecap: round; vector-effect: non-scaling-stroke; }
     .point.survole { stroke-width: 10; }
     .zone { fill: transparent; }
-    .bulle { position: absolute; top: 0; transform: translateX(-50%); background: var(--text); color: #fff; padding: 5px 8px;
-      border-radius: 6px; font-size: 12px; pointer-events: none; white-space: nowrap; }
+    .bulle { position: absolute; top: 0; transform: translateX(-50%); background: var(--text); color: #fff; padding: 6px 10px;
+      font-size: 12px; pointer-events: none; white-space: nowrap; }
   `,
 })
 export class Courbe {

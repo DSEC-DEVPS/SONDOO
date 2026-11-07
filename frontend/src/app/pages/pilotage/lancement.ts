@@ -53,7 +53,7 @@ export const STATUTS_ENTREE: Record<string, string> = {
           <div class="grid-2">
             <div class="card">
               <h2>Entonnoir</h2>
-              <table>
+              <table class="entonnoir">
                 @for (e of l.entonnoir; track e.etape) {
                   <tr><td>{{ e.etape }}</td><td class="n"><strong>{{ e.lignes | number }}</strong></td>
                     <td class="sub">@for (r of (e.rejets ?? {}) | keyvalue; track r.key) { @if (r.value) { <span class="rej">{{ r.key }} : {{ $any(r.value) | number }}</span> } }
@@ -132,7 +132,7 @@ export const STATUTS_ENTREE: Record<string, string> = {
       }
     </div>
   `,
-  styles: `.rej { margin-right: 10px; white-space: nowrap; } .rej.det { color: var(--accent); } td.ecart { color: var(--danger); } tr.clic { cursor: pointer; } tr.clic:hover td { background: var(--accent-soft); }`,
+  styles: `.entonnoir td:first-child { min-width: 200px; } .rej { margin-right: 10px; white-space: nowrap; } .rej.det { color: var(--info); } td.ecart { color: var(--danger); } tr.clic { cursor: pointer; } tr.clic:hover td { background: var(--accent-soft); }`,
 })
 export class LancementPage {
   auth = inject(Auth);

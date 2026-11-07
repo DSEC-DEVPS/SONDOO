@@ -194,7 +194,7 @@ const OPERATEURS: Record<string, string> = {
     .ligne.ouverte { background: var(--accent-soft); }
     .code { font-weight: 600; min-width: 36px; color: var(--muted); }
     .txt { flex: 1; min-width: 200px; }
-    .edition { padding: 12px 14px; border-bottom: 1px solid var(--border); background: #fbfcfe; display: flex; flex-direction: column; gap: 10px; }
+    .edition { padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); display: flex; flex-direction: column; gap: 10px; }
     .chk { display: flex; gap: 6px; align-items: center; font-size: 13px; }
     .court { width: 110px; }
     .options table input:not(.num):not(.court) { width: 100%; }

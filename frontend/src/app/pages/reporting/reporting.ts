@@ -205,11 +205,14 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
     .filtres .row { align-items: flex-end; }
     .filtres select { max-width: 170px; }
     .kpis { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
-    button.kpi { text-align: left; cursor: pointer; padding: 12px 14px; }
-    button.kpi.choisi { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+    button.kpi { text-align: left; cursor: pointer; padding: 14px 16px; border: 1px solid var(--border); border-top: 4px solid #000; font-weight: 400; background: #fff; color: #000; white-space: normal; }
+    button.kpi:hover:not(:disabled) { background: #fff; color: #000; border-top-color: var(--orange); }
+    button.kpi.choisi, button.kpi.choisi:hover:not(:disabled) { border-top-color: var(--orange); background: var(--orange-pale); }
     .delta { font-size: 12px; margin-top: 2px; color: var(--muted); }
     .delta.mieux::before { content: '▲ '; color: var(--ok); }
+    .delta.mieux { color: var(--ok); }
     .delta.moins::before { content: '▼ '; color: var(--danger); }
+    .delta.moins { color: var(--danger-texte); }
     .verbatim { border-left: 3px solid var(--border); padding: 6px 10px; margin: 8px 0; }
     .verbatim.neg { border-left-color: var(--danger); }
     .verbatim.pos { border-left-color: var(--ok); }

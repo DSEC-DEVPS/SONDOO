@@ -75,7 +75,7 @@ export const TYPES_SOURCE: Record<string, string> = {
     </div>
   `,
   styles: `
-    .lien { color: var(--accent); cursor: pointer; text-decoration: underline; }
+    .lien { color: #000; font-weight: 700; cursor: pointer; text-decoration: underline; }
     .jour { margin-right: 14px; white-space: nowrap; }
     .erreurs { white-space: pre-line; background: var(--warn-soft); color: var(--warn); }
   `,

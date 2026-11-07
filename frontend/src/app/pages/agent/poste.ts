@@ -157,7 +157,11 @@ const CLE_LOCALE = 'sondoo.reponses.';
   `,
   styles: `
     .poste { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; min-height: 100vh; }
-    .barre { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; }
+    .barre { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: #000; color: #fff; padding: 10px 16px; }
+    .barre button { border-color: #fff; background: #000; color: #fff; }
+    .barre button:hover:not(:disabled) { background: var(--orange); border-color: var(--orange); color: #000; }
+    .barre .sub { color: #ccc; }
+    .barre strong { color: var(--orange); }
     .compteur { font-size: 13px; }
     .bandeau { margin: 0; }
     .rappels { margin: 0; }
@@ -168,7 +172,7 @@ const CLE_LOCALE = 'sondoo.reponses.';
     .fiche dl { display: grid; grid-template-columns: 110px 1fr; gap: 4px 8px; margin: 14px 0; font-size: 13px; }
     .fiche dt { color: var(--muted); }
     .fiche dd { margin: 0; }
-    .numero { font-size: 34px; font-weight: 700; letter-spacing: .04em; margin: 6px 0 10px; }
+    .numero { font-size: 38px; font-weight: 700; letter-spacing: .04em; margin: 8px 0 12px; padding-left: 12px; border-left: 6px solid var(--orange); }
     .contexte { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
     .questionnaire { overflow-y: auto; max-height: calc(100vh - 220px); }
     .sauvegarde { text-align: right; margin-top: 8px; }
