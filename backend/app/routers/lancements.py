@@ -1,0 +1,244 @@
+from datetime import date, datetime, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..engine.numeros import formater_paires
+from ..models import (
+    ISSUES_SANS_CONTACT,
+    STATUTS_FINAUX,
+    Campagne,
+    Controle,
+    Entree,
+    Lancement,
+    QuestionnaireVersion,
+    Quota,
+    Reponse,
+    Tentative,
+    Utilisateur,
+)
+from ..security import PILOTAGE, SUIVI, VOIT_NUMEROS, exiger
+from ..services import constitution as cons
+from ..services import surveillance
+from ..services.audit import journaliser
+
+router = APIRouter(prefix="/api/lancements", tags=["lancements"])
+pilotage = exiger(*PILOTAGE)
+
+
+def masquer(numero: str, u: Utilisateur) -> str:
+    """ENF-08 : numéro en clair pour les rôles qui en ont besoin, masqué pour les autres."""
+    if u.role in VOIT_NUMEROS:
+        return formater_paires(numero)
+    return f"{numero[:2]} •• •• {numero[-2:]}"
+
+
+def _l(db: Session, l: Lancement) -> dict:
+    stats = dict(db.execute(select(Entree.statut, func.count()).where(Entree.lancement_id == l.id)
+                            .group_by(Entree.statut)).all())
+    return {"id": l.id, "campagne_id": l.campagne_id, "campagne": l.campagne.nom, "type": l.campagne.type,
+            "date_reference": l.date_reference, "statut": l.statut, "graine": l.graine, "priorite": l.priorite,
+            "en_pause": l.en_pause, "date_limite": l.date_limite, "cree_le": l.cree_le, "valide_le": l.valide_le,
+            "entonnoir": l.entonnoir, "alertes": l.alertes, "blocages": l.blocages, "statuts": stats,
+            "entrees": sum(stats.values()), "sondees": stats.get("sondee", 0)}
+
+
+def _lancement(db: Session, lid: int) -> Lancement:
+    l = db.get(Lancement, lid)
+    if l is None:
+        raise HTTPException(404, "Lancement introuvable.")
+    return l
+
+
+@router.get("")
+def lister(campagne_id: int | None = None, statut: str | None = None, db: Session = Depends(get_db),
+           _=Depends(exiger(*SUIVI))):
+    stmt = select(Lancement).order_by(Lancement.id.desc()).limit(100)
+    if campagne_id:
+        stmt = stmt.where(Lancement.campagne_id == campagne_id)
+    if statut:
+        stmt = stmt.where(Lancement.statut.in_(statut.split(",")))
+    return [_l(db, l) for l in db.scalars(stmt)]
+
+
+class LancementIn(BaseModel):
+    campagne_id: int
+    date_reference: date | None = None
+    forcer: bool = False
+    capacite: int | None = None  # chaud, SVI : capacité de ce jour seulement (5.6)
+    volume: int | None = None  # OE : volume du lancement
+
+
+def date_par_defaut(type_campagne: str) -> date:
+    """J-1, ou le lundi de la semaine précédente pour l'OE (A-05)."""
+    aujourdhui = date.today()
+    if type_campagne == "oe":
+        return aujourdhui - timedelta(days=aujourdhui.weekday() + 7)
+    return aujourdhui - timedelta(days=1)
+
+
+@router.post("")
+def creer(data: LancementIn, db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
+    c = db.get(Campagne, data.campagne_id)
+    if c is None:
+        raise HTTPException(404, "Campagne introuvable.")
+    jour = data.date_reference or date_par_defaut(c.type)
+    if data.capacite is not None and data.capacite <= 0 or data.volume is not None and data.volume <= 0:
+        raise HTTPException(400, "La capacité et le volume doivent être positifs.")
+    try:
+        l = cons.calculer(db, c, jour, u.id, forcer=data.forcer, capacite=data.capacite, volume=data.volume)
+    except cons.ErreurLancement as e:
+        db.rollback()
+        raise HTTPException(409, str(e))
+    return _l(db, l)
+
+
+@router.get("/{lid}")
+def detail(lid: int, db: Session = Depends(get_db), _=Depends(exiger(*SUIVI))):
+    l = _lancement(db, lid)
+    return {**_l(db, l), "grille": cons.grille(db, l), "erreurs_grille": cons.erreurs_grille(db, l) if l.statut == "calcule" else [],
+            "capacite": cons.capacite(l), "instantane": l.instantane}
+
+
+class Ajustement(BaseModel):
+    quota_final: int
+    commentaire: str | None = None
+
+
+@router.put("/{lid}/quotas/{qid}")
+def ajuster(lid: int, qid: int, data: Ajustement, db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
+    l = _lancement(db, lid)
+    try:
+        erreurs = cons.ajuster(db, l, qid, data.quota_final, u.id, data.commentaire)
+    except cons.ErreurLancement as e:
+        raise HTTPException(409, str(e))
+    return {"grille": cons.grille(db, l), "erreurs_grille": erreurs}
+
+
+@router.post("/{lid}/valider")
+def valider(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
+    l = _lancement(db, lid)
+    try:
+        r = cons.valider(db, l, u.id)
+    except cons.ErreurLancement as e:
+        db.rollback()
+        raise HTTPException(409, str(e))
+    return {**r, "lancement": _l(db, l)}
+
+
+@router.post("/{lid}/rejouer")
+def rejouer(lid: int, db: Session = Depends(get_db), _=Depends(exiger("admin", "gestionnaire", "responsable"))):
+    try:
+        return cons.rejouer(db, _lancement(db, lid))
+    except cons.ErreurLancement as e:
+        raise HTTPException(409, str(e))
+
+
+class Motif(BaseModel):
+    motif: str | None = None
+
+
+@router.post("/{lid}/annuler")
+def annuler(lid: int, data: Motif, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger("responsable"))):
+    l = _lancement(db, lid)
+    try:
+        return cons.annuler(db, l, u.id, data.motif)
+    except cons.ErreurLancement as e:
+        raise HTTPException(409, str(e))
+
+
+class Pilotage(BaseModel):
+    en_pause: bool | None = None
+    priorite: int | None = None
+
+
+@router.patch("/{lid}")
+def piloter(lid: int, data: Pilotage, db: Session = Depends(get_db),
+            u: Utilisateur = Depends(exiger("superviseur", "gestionnaire", "responsable"))):
+    """C-05 : mettre en pause, changer la priorité d'un lancement."""
+    l = _lancement(db, lid)
+    avant = {"en_pause": l.en_pause, "priorite": l.priorite}
+    if data.en_pause is not None:
+        l.en_pause = data.en_pause
+    if data.priorite is not None:
+        l.priorite = data.priorite
+    journaliser(db, u.id, "lancement.pilotage", f"lancement:{l.id}", avant=avant,
+                apres={"en_pause": l.en_pause, "priorite": l.priorite})
+    db.commit()
+    return _l(db, l)
+
+
+@router.get("/{lid}/avancement")
+def avancement(lid: int, db: Session = Depends(get_db), _=Depends(exiger(*SUIVI))):
+    """Vue lancement (10.1) : avancement par ligne de quota, joignabilité, projection."""
+    l = _lancement(db, lid)
+    lignes = []
+    par_ligne = db.execute(select(Entree.quota_id, Entree.statut, func.count()).where(Entree.lancement_id == lid)
+                           .group_by(Entree.quota_id, Entree.statut)).all()
+    compte: dict[int, dict[str, int]] = {}
+    for qid, statut, n in par_ligne:
+        compte.setdefault(qid, {})[statut] = n
+    now = datetime.now()
+    ecoule = (now - l.valide_le).total_seconds() if l.valide_le else 0
+    restant = max((l.date_limite - now).total_seconds(), 0) if l.date_limite else 0
+    for qt in db.scalars(select(Quota).where(Quota.lancement_id == lid).order_by(Quota.ordre)):
+        c = compte.get(qt.id, {})
+        rythme = qt.sondes / ecoule if ecoule > 0 else 0
+        projection = qt.sondes + rythme * restant
+        lignes.append({"ligne": qt.ligne, "quota": qt.quota_final, "sondes": qt.sondes,
+                       "en_cours": c.get("en_cours", 0),
+                       "dans_la_file": sum(c.get(s, 0) for s in ("disponible", "a_rappeler", "non_joint")),
+                       "projection": round(min(projection, qt.quota_final)) if qt.quota_final else 0,
+                       "en_retard": bool(qt.quota_final and ecoule > 3600 and projection < 0.9 * qt.quota_final)})
+    issues = dict(db.execute(select(Tentative.issue, func.count()).join(Entree, Entree.id == Tentative.entree_id)
+                             .where(Entree.lancement_id == lid, Tentative.issue.is_not(None))
+                             .group_by(Tentative.issue)).all())
+    finales = dict(db.execute(select(Entree.statut, func.count()).where(Entree.lancement_id == lid,
+                                                                          Entree.statut.in_(STATUTS_FINAUX))
+                              .group_by(Entree.statut)).all())
+    n_final = sum(v for k, v in finales.items() if k != "annulee")
+    contact = sum(finales.get(s, 0) for s in ("sondee", "refus", "hors_cible"))
+    moyenne = surveillance.taux(db, campagne_id=l.campagne_id, depuis=now - timedelta(days=30))
+    return {"lancement": _l(db, l), "lignes": lignes, "issues": issues,
+            "joignabilite_30j": moyenne["joignabilite"], "taux_refus_30j": moyenne["taux_refus"],
+            "joignabilite": contact / n_final if n_final else None,
+            "taux_refus": finales.get("refus", 0) / contact if contact else None,
+            "tentatives_sans_contact": sum(issues.get(i, 0) for i in ISSUES_SANS_CONTACT)}
+
+
+@router.get("/{lid}/entrees")
+def entrees(lid: int, statut: str | None = None, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger(*SUIVI))):
+    stmt = select(Entree, Utilisateur.nom).outerjoin(Utilisateur, Utilisateur.id == Entree.reservee_par) \
+        .where(Entree.lancement_id == lid).order_by(Entree.id).limit(1000)
+    if statut:
+        stmt = stmt.where(Entree.statut.in_(statut.split(",")))
+    return [{"id": e.id, "ligne": e.ligne, "numero": masquer(e.numero, u), "statut": e.statut,
+             "nb_tentatives": e.nb_tentatives, "prochaine_tentative_a": e.prochaine_tentative_a,
+             "rappel_a": e.rappel_a, "reservee_par": nom, "attribuee_a": e.attribuee_a, "donnees": e.donnees}
+            for e, nom in db.execute(stmt)]
+
+
+@router.get("/entrees/{eid}")
+def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger(*SUIVI))):
+    e = db.get(Entree, eid)
+    if e is None:
+        raise HTTPException(404, "Entrée introuvable.")
+    if u.role in VOIT_NUMEROS:
+        journaliser(db, u.id, "numero.consultation", f"entree:{e.id}")
+        db.commit()
+    tentatives = db.execute(select(Tentative, Utilisateur.nom).join(Utilisateur, Utilisateur.id == Tentative.agent_id)
+                            .where(Tentative.entree_id == eid).order_by(Tentative.id)).all()
+    version = db.get(QuestionnaireVersion, e.questionnaire_version_id) if e.questionnaire_version_id else None
+    controles = [{"id": c.id, "type": c.type, "statut": c.statut, "raison": c.raison, "commentaire": c.commentaire}
+                 for c in db.scalars(select(Controle).where(Controle.entree_id == eid))]
+    return {"id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne, "numero": masquer(e.numero, u), "statut": e.statut,
+            "donnees": e.donnees, "contexte": e.contexte, "attribuee_a": e.attribuee_a, "nb_tentatives": e.nb_tentatives,
+            "rappel_a": e.rappel_a, "questionnaire": version.definition if version else None, "controles": controles,
+            "tentatives": [{"agent": nom, "debut": t.debut, "fin": t.fin, "issue": t.issue, "note": t.note,
+                            "signalee": t.signalee, "motif_signalement": t.motif_signalement} for t, nom in tentatives],
+            "reponses": [{"question": r.question, "valeur": r.valeur, "commentaire": r.commentaire, "precision": r.precision,
+                          "ancienne_valeur": r.ancienne_valeur, "motif_correction": r.motif_correction}
+                         for r in db.scalars(select(Reponse).where(Reponse.entree_id == eid))]}

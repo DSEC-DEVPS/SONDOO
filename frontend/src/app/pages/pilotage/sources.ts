@@ -1,0 +1,140 @@
+import { DatePipe, DecimalPipe } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { firstValueFrom } from 'rxjs';
+import { messageErreur } from '../../core/auth';
+
+interface Lot {
+  id: number; nom_fichier: string; type_source: string | null; origine: string; statut: string; charge_le: string;
+  lignes_lues: number; nouvelles: number; deja_presentes: number; rejetees: number; erreurs: string | null;
+}
+
+export const TYPES_SOURCE: Record<string, string> = {
+  creation: 'Créations', cloture: 'Clôtures', digital: 'Tickets digitaux', email: 'Tickets e-mail',
+  dimelo: 'Interventions Dimelo', svi: 'Export SVI',
+};
+
+@Component({
+  selector: 'app-sources',
+  imports: [DatePipe, DecimalPipe, FormsModule],
+  template: `
+    <div class="page">
+      <div class="page-head">
+        <div>
+          <h1>Données sources</h1>
+          <p class="sub">Les exports du dossier partagé sont lus toutes les 5 minutes. Un fichier déjà chargé n'ajoute aucune ligne.</p>
+        </div>
+        <button (click)="scruter()">Lire le dossier partagé maintenant</button>
+      </div>
+
+      <div class="card">
+        <div class="dropzone" [class.over]="survol()" (dragover)="$event.preventDefault(); survol.set(true)"
+             (dragleave)="survol.set(false)" (drop)="deposer($event)">
+          <p><strong>Glissez un export ici</strong> (Excel ou CSV), ou
+            <label class="ghost lien">choisissez un fichier<input type="file" hidden accept=".xlsx,.xls,.csv,.txt" (change)="choisir($event)" /></label></p>
+          <div class="row" style="justify-content:center">
+            <span>Type :</span>
+            <select [(ngModel)]="type">
+              <option value="">Reconnu d'après les colonnes</option>
+              @for (t of types; track t[0]) { <option [value]="t[0]">{{ t[1] }}</option> }
+            </select>
+          </div>
+          <p class="sub" style="margin-top:8px">Créations et clôtures ont les mêmes en-têtes : choisissez le type, ou mettez « creation » / « cloture » dans le nom du fichier.</p>
+        </div>
+        @if (enCours()) { <div class="alert info" style="margin-top:12px">Chargement en cours…</div> }
+        @if (erreur()) { <div class="alert danger" style="margin-top:12px">{{ erreur() }}</div> }
+      </div>
+
+      <div class="card">
+        <h2>Volumes chargés par jour</h2>
+        <div class="table-wrap"><table>
+          <tr><th>Source</th><th class="n">Total</th><th>Derniers jours</th></tr>
+          @for (v of volumes(); track v.type) {
+            <tr><td>{{ libelle(v.type) }}</td><td class="n">{{ v.total | number }}</td>
+              <td class="sub">@for (j of v.par_jour.slice(0, 7); track j.jour) { <span class="jour">{{ j.jour | date: 'dd/MM' }} : {{ j.lignes | number }}</span> } @empty { aucune donnée }</td></tr>
+          }
+        </table></div>
+      </div>
+
+      <div class="card">
+        <h2>Historique des chargements</h2>
+        <div class="table-wrap"><table>
+          <tr><th>Fichier</th><th>Type</th><th>Origine</th><th>Date</th><th>Statut</th><th class="n">Lues</th><th class="n">Nouvelles</th><th class="n">Déjà présentes</th><th class="n">Rejetées</th></tr>
+          @for (l of lots(); track l.id) {
+            <tr>
+              <td>{{ l.nom_fichier }}</td><td>{{ libelle(l.type_source) }}</td><td>{{ l.origine === 'dossier' ? 'Dossier partagé' : 'Glisser-déposer' }}</td>
+              <td>{{ l.charge_le | date: 'dd/MM/yyyy HH:mm' }}</td>
+              <td><span class="badge" [class.ok]="l.statut === 'charge'" [class.danger]="l.statut === 'rejete'">{{ l.statut === 'charge' ? 'Chargé' : 'Rejeté' }}</span></td>
+              <td class="n">{{ l.lignes_lues | number }}</td><td class="n">{{ l.nouvelles | number }}</td><td class="n">{{ l.deja_presentes | number }}</td><td class="n">{{ l.rejetees | number }}</td>
+            </tr>
+            @if (l.erreurs) { <tr><td colspan="9" class="sub erreurs">{{ l.erreurs }}</td></tr> }
+          } @empty { <tr><td colspan="9" class="empty">Aucun fichier chargé.</td></tr> }
+        </table></div>
+      </div>
+    </div>
+  `,
+  styles: `
+    .lien { color: var(--accent); cursor: pointer; text-decoration: underline; }
+    .jour { margin-right: 14px; white-space: nowrap; }
+    .erreurs { white-space: pre-line; background: var(--warn-soft); color: var(--warn); }
+  `,
+})
+export class Sources {
+  private http = inject(HttpClient);
+  lots = signal<Lot[]>([]);
+  volumes = signal<{ type: string; total: number; par_jour: { jour: string; lignes: number }[] }[]>([]);
+  survol = signal(false);
+  enCours = signal(false);
+  erreur = signal('');
+  type = '';
+  types = Object.entries(TYPES_SOURCE);
+
+  constructor() {
+    this.charger();
+  }
+
+  libelle(t: string | null) {
+    return t ? TYPES_SOURCE[t] ?? t : '—';
+  }
+
+  charger() {
+    this.http.get<Lot[]>('/api/sources/lots').subscribe((l) => this.lots.set(l));
+    this.http.get<Record<string, any>>('/api/sources/volumes').subscribe((v) =>
+      this.volumes.set(Object.entries(v).map(([type, x]) => ({ type, ...x }))),
+    );
+  }
+
+  deposer(ev: DragEvent) {
+    ev.preventDefault();
+    this.survol.set(false);
+    this.envoyer(Array.from(ev.dataTransfer?.files ?? []));
+  }
+
+  choisir(ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    this.envoyer(Array.from(input.files ?? []));
+    input.value = '';
+  }
+
+  async envoyer(fichiers: File[]) {
+    this.erreur.set('');
+    this.enCours.set(true);
+    for (const f of fichiers) {
+      const fd = new FormData();
+      fd.append('fichier', f);
+      if (this.type) fd.append('type_source', this.type);
+      try {
+        await firstValueFrom(this.http.post('/api/sources/televerser', fd));
+      } catch (e) {
+        this.erreur.set(`${f.name} : ${messageErreur(e)}`);
+      }
+    }
+    this.enCours.set(false);
+    this.charger();
+  }
+
+  scruter() {
+    this.http.post<Lot[]>('/api/sources/scruter', {}).subscribe({ next: () => this.charger(), error: (e) => this.erreur.set(messageErreur(e)) });
+  }
+}

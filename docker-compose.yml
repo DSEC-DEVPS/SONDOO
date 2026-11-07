@@ -1,0 +1,60 @@
+# SONDOO : nginx (Angular + proxy), API FastAPI, planificateur, MySQL 8 (section 14.1)
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: sondoo
+      MYSQL_USER: sondoo
+      MYSQL_PASSWORD: ${SONDOO_MYSQL_PASSWORD:-sondoo}
+      MYSQL_ROOT_PASSWORD: ${SONDOO_MYSQL_ROOT_PASSWORD:-sondoo-root}
+      TZ: Africa/Bamako
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-usondoo", "-p${SONDOO_MYSQL_PASSWORD:-sondoo}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    env_file: .env
+    environment:
+      SONDOO_DATABASE_URL: mysql+pymysql://sondoo:${SONDOO_MYSQL_PASSWORD:-sondoo}@mysql:3306/sondoo?charset=utf8mb4
+      SONDOO_DOSSIER_PARTAGE: /depot
+    volumes:
+      - ${SONDOO_DOSSIER_HOTE:-./depot}:/depot:ro
+      - fichiers:/data/fichiers
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+
+  planificateur:
+    build: ./backend
+    command: ["sh", "-c", "sleep 15 && python -m app.scheduler"]
+    env_file: .env
+    environment:
+      SONDOO_DATABASE_URL: mysql+pymysql://sondoo:${SONDOO_MYSQL_PASSWORD:-sondoo}@mysql:3306/sondoo?charset=utf8mb4
+      SONDOO_DOSSIER_PARTAGE: /depot
+    volumes:
+      - ${SONDOO_DOSSIER_HOTE:-./depot}:/depot:ro
+      - fichiers:/data/fichiers
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "${SONDOO_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  # Exports de conservation et rapports mensuels, téléchargés depuis l'outil
+  fichiers:

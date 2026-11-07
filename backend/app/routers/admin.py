@@ -1,0 +1,259 @@
+"""Administration : comptes, équipes, numéros PERMANENT, paramètres, reprise des DEJA SONDE."""
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..engine.numeros import normaliser
+from ..models import (
+    ROLES,
+    Campagne,
+    DejaSonde,
+    Equipe,
+    JournalAudit,
+    NumeroPermanent,
+    ParametreGlobal,
+    Utilisateur,
+)
+from ..security import exiger, hacher, revoquer_tout
+from ..services import sources
+from ..services.audit import PARAMETRES_DEFAUT, journaliser
+
+router = APIRouter(prefix="/api/admin", tags=["administration"])
+admin = exiger("admin")
+
+
+class UtilisateurIn(BaseModel):
+    login: str
+    nom: str
+    role: str
+    matricule: str | None = None
+    equipe_id: int | None = None
+    mot_de_passe: str | None = None
+    actif: bool = True
+    campagnes_autorisees: list[int] = []
+    langues: list[str] = []
+    objectif_jour: int | None = None
+
+
+def _u(u: Utilisateur) -> dict:
+    return {"id": u.id, "login": u.login, "nom": u.nom, "role": u.role, "matricule": u.matricule,
+            "equipe_id": u.equipe_id, "actif": u.actif, "verrouille": u.verrouille,
+            "campagnes_autorisees": u.campagnes_autorisees or [], "langues": u.langues or [],
+            "objectif_jour": u.objectif_jour, "doit_changer_mdp": u.doit_changer_mdp}
+
+
+@router.get("/utilisateurs")
+def lister_utilisateurs(db: Session = Depends(get_db), _=Depends(exiger("admin", "superviseur"))):
+    return [_u(u) for u in db.scalars(select(Utilisateur).order_by(Utilisateur.role, Utilisateur.nom))]
+
+
+@router.post("/utilisateurs")
+def creer_utilisateur(data: UtilisateurIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    if data.role not in ROLES:
+        raise HTTPException(400, "Rôle inconnu.")
+    if db.scalar(select(Utilisateur).where(Utilisateur.login == data.login)):
+        raise HTTPException(409, "Cet identifiant existe déjà.")
+    if not data.mot_de_passe or len(data.mot_de_passe) < 8:
+        raise HTTPException(400, "Mot de passe initial de 8 caractères minimum requis.")
+    u = Utilisateur(**data.model_dump(exclude={"mot_de_passe"}), mot_de_passe_hash=hacher(data.mot_de_passe),
+                    doit_changer_mdp=True)
+    db.add(u)
+    db.flush()
+    journaliser(db, moi.id, "utilisateur.creation", f"utilisateur:{u.id}", apres=_u(u))
+    db.commit()
+    return _u(u)
+
+
+@router.put("/utilisateurs/{uid}")
+def modifier_utilisateur(uid: int, data: UtilisateurIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    u = db.get(Utilisateur, uid) or _404()
+    avant = _u(u)
+    for k, v in data.model_dump(exclude={"mot_de_passe", "login"}).items():
+        setattr(u, k, v)
+    if data.mot_de_passe:
+        # Réinitialisation par l'administrateur : à changer à la connexion suivante (14.2)
+        u.mot_de_passe_hash = hacher(data.mot_de_passe)
+        u.doit_changer_mdp = True
+        u.verrouille = False
+        u.echecs_connexion = 0
+    if not u.actif:
+        revoquer_tout(db, u.id)
+    journaliser(db, moi.id, "utilisateur.modification", f"utilisateur:{u.id}", avant=avant, apres=_u(u))
+    db.commit()
+    return _u(u)
+
+
+@router.post("/utilisateurs/{uid}/deverrouiller")
+def deverrouiller(uid: int, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    u = db.get(Utilisateur, uid) or _404()
+    u.verrouille, u.echecs_connexion = False, 0
+    journaliser(db, moi.id, "compte.deverrouillage", f"utilisateur:{u.id}")
+    db.commit()
+    return _u(u)
+
+
+class EquipeIn(BaseModel):
+    nom: str
+    superviseur_id: int | None = None
+
+
+@router.get("/equipes")
+def equipes(db: Session = Depends(get_db), _=Depends(exiger("admin", "superviseur", "gestionnaire", "responsable"))):
+    return [{"id": e.id, "nom": e.nom, "superviseur_id": e.superviseur_id} for e in db.scalars(select(Equipe))]
+
+
+@router.post("/equipes")
+def creer_equipe(data: EquipeIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    e = Equipe(**data.model_dump())
+    db.add(e)
+    db.commit()
+    return {"id": e.id, "nom": e.nom, "superviseur_id": e.superviseur_id}
+
+
+@router.put("/equipes/{eid}")
+def modifier_equipe(eid: int, data: EquipeIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    e = db.get(Equipe, eid) or _404()
+    e.nom, e.superviseur_id = data.nom, data.superviseur_id
+    db.commit()
+    return {"id": e.id, "nom": e.nom, "superviseur_id": e.superviseur_id}
+
+
+# --- Numéros PERMANENT -------------------------------------------------------
+
+
+class PermanentIn(BaseModel):
+    numero: str
+    motif: str
+
+
+class Retrait(BaseModel):
+    motif: str
+
+
+def _p(p: NumeroPermanent) -> dict:
+    return {"id": p.id, "numero": p.numero, "statut": p.statut, "motif": p.motif, "date": p.date,
+            "entree_id": p.entree_id, "motif_retrait": p.motif_retrait}
+
+
+@router.get("/permanents")
+def permanents(statut: str | None = None, recherche: str | None = None, db: Session = Depends(get_db), _=Depends(admin)):
+    stmt = select(NumeroPermanent).order_by(NumeroPermanent.date.desc()).limit(500)
+    if statut:
+        stmt = stmt.where(NumeroPermanent.statut == statut)
+    if recherche:
+        stmt = stmt.where(NumeroPermanent.numero.contains(recherche.replace(" ", "")))
+    return [_p(p) for p in db.scalars(stmt)]
+
+
+@router.post("/permanents")
+def ajouter_permanent(data: PermanentIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    numero, motif = normaliser(data.numero)
+    if numero is None:
+        raise HTTPException(400, f"Numéro refusé : {motif}.")
+    p = NumeroPermanent(numero=numero, statut="actif", motif=data.motif or "ajout manuel", ajoute_par=moi.id)
+    db.add(p)
+    db.flush()
+    journaliser(db, moi.id, "permanent.ajout", f"numero:{numero}", apres=_p(p))
+    db.commit()
+    return _p(p)
+
+
+@router.post("/permanents/{pid}/valider")
+def valider_proposition(pid: int, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    p = db.get(NumeroPermanent, pid) or _404()
+    p.statut = "actif"
+    journaliser(db, moi.id, "permanent.validation", f"numero:{p.numero}")
+    db.commit()
+    return _p(p)
+
+
+@router.post("/permanents/{pid}/retirer")
+def retirer_permanent(pid: int, data: Retrait, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    if not data.motif.strip():
+        raise HTTPException(400, "Un motif de retrait est obligatoire.")
+    p = db.get(NumeroPermanent, pid) or _404()
+    p.statut, p.retire_par, p.motif_retrait = "retire", moi.id, data.motif
+    journaliser(db, moi.id, "permanent.retrait", f"numero:{p.numero}", commentaire=data.motif)
+    db.commit()
+    return _p(p)
+
+
+@router.post("/permanents/import")
+async def importer_permanents(fichier: UploadFile = File(...), db: Session = Depends(get_db),
+                              moi: Utilisateur = Depends(admin)):
+    return sources.reprendre_permanents(db, fichier.filename, await fichier.read(), moi.id)
+
+
+# --- Reprise des DEJA SONDE --------------------------------------------------
+
+
+@router.post("/deja-sonde/import")
+async def importer_deja_sonde(campagne_id: int = Form(...), fichier: UploadFile = File(...),
+                              db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    if db.get(Campagne, campagne_id) is None:
+        raise HTTPException(404, "Campagne introuvable.")
+    r = sources.reprendre_deja_sonde(db, campagne_id, fichier.filename, await fichier.read())
+    journaliser(db, moi.id, "deja_sonde.reprise", f"campagne:{campagne_id}", apres=r, commentaire=fichier.filename)
+    db.commit()
+    return r
+
+
+@router.get("/deja-sonde")
+def deja_sonde(campagne_id: int, numero: str | None = None, db: Session = Depends(get_db),
+               _=Depends(exiger("admin", "gestionnaire", "responsable"))):
+    total = db.scalar(select(func.count()).select_from(DejaSonde).where(DejaSonde.campagne_id == campagne_id,
+                                                                         DejaSonde.retire.is_(False)))
+    lignes = []
+    if numero:
+        n, _ = normaliser(numero)
+        lignes = [{"numero": d.numero, "date": d.date, "lancement_id": d.lancement_id, "retire": d.retire,
+                   "repris": d.repris}
+                  for d in db.scalars(select(DejaSonde).where(DejaSonde.campagne_id == campagne_id,
+                                                              DejaSonde.numero == (n or numero)))]
+    return {"total": total, "lignes": lignes}
+
+
+# --- Paramètres globaux et journal -------------------------------------------
+
+
+@router.get("/parametres")
+def lire_parametres(db: Session = Depends(get_db), _=Depends(admin)):
+    valeurs = dict(PARAMETRES_DEFAUT)
+    for p in db.scalars(select(ParametreGlobal)):
+        valeurs[p.cle] = p.valeur
+    return valeurs
+
+
+@router.put("/parametres/{cle}")
+def ecrire_parametre(cle: str, valeur: dict, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    if cle not in PARAMETRES_DEFAUT:
+        raise HTTPException(404, "Paramètre inconnu.")
+    p = db.get(ParametreGlobal, cle)
+    avant = p.valeur if p else PARAMETRES_DEFAUT[cle]
+    if p is None:
+        p = ParametreGlobal(cle=cle, valeur=valeur["valeur"])
+        db.add(p)
+    else:
+        p.valeur = valeur["valeur"]
+    journaliser(db, moi.id, "parametre.modification", f"parametre:{cle}", avant={"valeur": avant},
+                apres={"valeur": valeur["valeur"]})
+    db.commit()
+    return {"cle": cle, "valeur": p.valeur}
+
+
+@router.get("/journal")
+def journal(action: str | None = None, db: Session = Depends(get_db), _=Depends(exiger("admin", "responsable"))):
+    stmt = select(JournalAudit, Utilisateur.nom).outerjoin(Utilisateur, Utilisateur.id == JournalAudit.utilisateur_id) \
+        .order_by(JournalAudit.id.desc()).limit(300)
+    if action:
+        stmt = stmt.where(JournalAudit.action.startswith(action))
+    return [{"id": j.id, "utilisateur": nom, "action": j.action, "objet": j.objet, "avant": j.avant, "apres": j.apres,
+             "commentaire": j.commentaire, "horodatage": j.horodatage} for j, nom in db.execute(stmt)]
+
+
+def _404():
+    raise HTTPException(404, "Introuvable.")

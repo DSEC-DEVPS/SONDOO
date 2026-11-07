@@ -1,0 +1,4 @@
+# Fins de ligne LF : les fichiers sont aussi lus dans les conteneurs Linux
+* text=auto eol=lf
+*.docx binary
+*.ico binary
