@@ -223,7 +223,7 @@ def alertes_pour(db: Session, u: Utilisateur) -> list[Alerte]:
     """Les alertes destinées au rôle de l'utilisateur ; un superviseur ne voit que celles de son équipe."""
     res = []
     for a in db.scalars(select(Alerte).where(Alerte.active.is_(True)).order_by(Alerte.niveau, Alerte.creee_le.desc())):
-        if u.role not in a.destinataires and not (u.role == "admin" and a.type == "donnees_manquantes"):
+        if u.role != "admin" and u.role not in a.destinataires:
             continue
         if u.role == "superviseur" and a.equipe_id is not None and a.equipe_id != u.equipe_id:
             continue

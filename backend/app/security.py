@@ -68,10 +68,10 @@ def utilisateur_courant(cred: HTTPAuthorizationCredentials | None = Depends(_bea
 
 
 def exiger(*roles: str):
-    """Dépendance FastAPI : l'utilisateur doit avoir l'un des rôles donnés."""
+    """Dépendance FastAPI : l'utilisateur doit avoir l'un des rôles donnés. L'administrateur peut tout faire."""
 
     def _dep(u: Utilisateur = Depends(utilisateur_courant)) -> Utilisateur:
-        if u.role not in roles:
+        if u.role != "admin" and u.role not in roles:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Action non autorisée pour votre rôle.")
         return u
 
@@ -80,4 +80,4 @@ def exiger(*roles: str):
 
 PILOTAGE = ("gestionnaire", "responsable")
 SUIVI = ("admin", "gestionnaire", "responsable", "superviseur")
-VOIT_NUMEROS = ("gestionnaire", "responsable", "superviseur")
+VOIT_NUMEROS = ("admin", "gestionnaire", "responsable", "superviseur")

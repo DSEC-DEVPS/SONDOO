@@ -256,8 +256,8 @@ export class Shell {
   menu = computed(() => {
     const r = this.auth.role();
     if (!r) return [];
-    return MENU.map((s) => ({ ...s, liens: s.liens.filter((l) => l.roles.includes(r)) }))
-      .filter((s) => (s.campagnes ? CONFIGURENT_CAMPAGNES.includes(r) && this.campagnes().length > 0 : s.liens.length > 0));
+    return MENU.map((s) => ({ ...s, liens: s.liens.filter((l) => this.auth.a(...l.roles)) }))
+      .filter((s) => (s.campagnes ? this.auth.a(...CONFIGURENT_CAMPAGNES) && this.campagnes().length > 0 : s.liens.length > 0));
   });
   initiales = computed(() => (this.auth.utilisateur()?.nom ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((m) => m[0]).join('').toUpperCase());
   libelleRole = computed(() => (this.auth.role() ? LIBELLES_ROLES[this.auth.role()!] : ''));

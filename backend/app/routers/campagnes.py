@@ -79,7 +79,7 @@ class FicheIn(BaseModel):
 @router.put("/{cid}")
 def modifier_fiche(cid: int, data: FicheIn, db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
     c = _campagne(db, cid)
-    if data.delai_exclusion_jours != c.delai_exclusion_jours and u.role != "responsable":
+    if data.delai_exclusion_jours != c.delai_exclusion_jours and u.role not in ("responsable", "admin"):
         raise HTTPException(403, "Seul le responsable des campagnes peut modifier le délai d'exclusion.")
     if not (0 <= data.heure_debut < data.heure_fin <= 24) or data.max_tentatives < 1 or not data.delais_tentatives_min:
         raise HTTPException(400, "Paramètres d'appel incohérents.")

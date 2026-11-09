@@ -37,7 +37,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
     <div class="page">
       <div class="page-head"><div><h1>Reporting</h1>
         <p class="sub">Calculé directement à partir des appels et des réponses.
-          @if (auth.a('agent')) { Vos chiffres uniquement. } @if (auth.a('superviseur')) { Chiffres de votre équipe. }</p></div></div>
+          @if (auth.est('agent')) { Vos chiffres uniquement. } @if (auth.est('superviseur')) { Chiffres de votre équipe. }</p></div></div>
 
       <div class="card filtres">
         <div class="row">
@@ -142,7 +142,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
               <button (click)="chargerVerbatims()">Rechercher</button><span class="spacer"></span>
               <button (click)="exporter('verbatims', { recherche, note })">Excel</button>
             </div>
-            <p class="sub">{{ verbatims().length }} verbatims@if (auth.a('lecteur')) { , anonymisés }.</p>
+            <p class="sub">{{ verbatims().length }} verbatims@if (auth.est('lecteur')) { , anonymisés }.</p>
             @for (v of verbatims(); track $index) {
               <div class="verbatim" [class.neg]="v.rang !== null && v.rang <= 2" [class.pos]="v.rang !== null && v.rang >= 4">
                 <div class="txt">« {{ v.texte }} »</div>
@@ -249,7 +249,7 @@ export class Reporting {
 
   onglets = computed<[Onglet, string][]>(() => {
     const o: [Onglet, string][] = [['tableau', 'Tableau de bord'], ['axes', 'Par axe'], ['copc', 'Suivi COPC'], ['verbatims', 'Verbatims']];
-    if (!this.auth.a('agent')) o.push(['agents', 'Agents']);
+    if (!this.auth.est('agent')) o.push(['agents', 'Agents']);
     if (this.auth.a('gestionnaire', 'responsable')) o.push(['clients', 'Clients très insatisfaits']);
     if (this.auth.a('admin', 'gestionnaire', 'responsable', 'lecteur')) o.push(['rapports', 'Rapports mensuels']);
     return o;
@@ -273,7 +273,7 @@ export class Reporting {
     return ['lancement_id', 'agent_id', ...FILTRES_TEXTE.map((x) => x[0])].filter((k) => this.f[k]).length;
   }
   nbFiltresHorsCampagne() {
-    return this.nbFiltres() || (this.auth.a('agent', 'superviseur') ? 1 : 0);
+    return this.nbFiltres() || (this.auth.est('agent', 'superviseur') ? 1 : 0);
   }
   libelleAxe() {
     return AXES.find((a) => a[0] === this.dim)?.[1];

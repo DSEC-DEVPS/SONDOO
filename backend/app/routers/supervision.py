@@ -263,7 +263,7 @@ def corriger(eid: int, question: str, data: Correction, db: Session = Depends(ge
     if e is None:
         raise HTTPException(404, "Entrée introuvable.")
     agent = _dernier_agent(db, eid)
-    if agent not in {a.id for a in _agents(db, u)}:
+    if u.role == "superviseur" and agent not in {a.id for a in _agents(db, u)}:
         raise HTTPException(403, "Cette entrée a été traitée par un agent d'une autre équipe.")
     r = db.scalar(select(Reponse).where(Reponse.entree_id == eid, Reponse.question == question))
     if r is None:

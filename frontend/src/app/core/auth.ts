@@ -60,7 +60,14 @@ export class Auth {
     return this.jeton;
   }
 
+  /** Permission : l'utilisateur a l'un de ces rôles. L'administrateur peut tout faire. */
   a(...roles: Role[]) {
+    const r = this.role();
+    return !!r && (r === 'admin' || roles.includes(r));
+  }
+
+  /** Rôle exact, pour adapter l'affichage (périmètre de l'agent, du superviseur, anonymisation du lecteur). */
+  est(...roles: Role[]) {
     const r = this.role();
     return !!r && roles.includes(r);
   }
