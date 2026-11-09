@@ -46,6 +46,7 @@ const MENU: Section[] = [
       { lien: '/admin/utilisateurs', libelle: 'Comptes et équipes', icone: 'comptes', roles: ['admin'] },
       { lien: '/admin/exclusions', libelle: "Listes d'exclusion", icone: 'exclusions', roles: ['admin'] },
       { lien: '/conservation', libelle: 'Conservation des données', icone: 'conservation', roles: ['admin', 'responsable'] },
+      { lien: '/admin/parametres', libelle: 'Paramètres', icone: 'parametres', roles: ['admin'] },
       { lien: '/admin/journal', libelle: "Journal d'audit", icone: 'journal', roles: ['admin', 'responsable'] },
     ],
   },

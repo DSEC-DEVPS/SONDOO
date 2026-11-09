@@ -1,5 +1,6 @@
 """Administration : comptes, équipes, numéros PERMANENT, paramètres, reprise des DEJA SONDE."""
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -20,7 +21,7 @@ from ..models import (
 )
 from ..security import exiger, hacher, revoquer_tout
 from ..services import sources
-from ..services.audit import PARAMETRES_DEFAUT, journaliser
+from ..services.audit import PARAMETRES_DEFAUT, ParametreInvalide, dossier_partage, journaliser, parametre, valider_parametre
 
 router = APIRouter(prefix="/api/admin", tags=["administration"])
 admin = exiger("admin")
@@ -222,27 +223,46 @@ def deja_sonde(campagne_id: int, numero: str | None = None, db: Session = Depend
 
 @router.get("/parametres")
 def lire_parametres(db: Session = Depends(get_db), _=Depends(admin)):
-    valeurs = dict(PARAMETRES_DEFAUT)
-    for p in db.scalars(select(ParametreGlobal)):
-        valeurs[p.cle] = p.valeur
-    return valeurs
+    """Valeurs en vigueur, valeurs par défaut, et chemin effectif du dossier partagé."""
+    from pathlib import Path
+
+    d = dossier_partage(db)
+    return {"valeurs": {cle: parametre(db, cle) for cle in PARAMETRES_DEFAUT}, "defauts": PARAMETRES_DEFAUT,
+            "modifies": [p.cle for p in db.scalars(select(ParametreGlobal))],
+            "dossier_effectif": {**d, "accessible": Path(d["chemin"]).is_dir()}}
+
+
+class ValeurParametre(BaseModel):
+    valeur: Any
 
 
 @router.put("/parametres/{cle}")
-def ecrire_parametre(cle: str, valeur: dict, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
-    if cle not in PARAMETRES_DEFAUT:
-        raise HTTPException(404, "Paramètre inconnu.")
+def ecrire_parametre(cle: str, data: ValeurParametre, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    try:
+        valeur = valider_parametre(cle, data.valeur)
+    except ParametreInvalide as e:
+        raise HTTPException(404 if str(e) == "Paramètre inconnu." else 400, str(e))
     p = db.get(ParametreGlobal, cle)
-    avant = p.valeur if p else PARAMETRES_DEFAUT[cle]
+    avant = parametre(db, cle)
     if p is None:
-        p = ParametreGlobal(cle=cle, valeur=valeur["valeur"])
-        db.add(p)
+        db.add(ParametreGlobal(cle=cle, valeur=valeur))
     else:
-        p.valeur = valeur["valeur"]
-    journaliser(db, moi.id, "parametre.modification", f"parametre:{cle}", avant={"valeur": avant},
-                apres={"valeur": valeur["valeur"]})
+        p.valeur = valeur
+    journaliser(db, moi.id, "parametre.modification", f"parametre:{cle}", avant={"valeur": avant}, apres={"valeur": valeur})
     db.commit()
-    return {"cle": cle, "valeur": p.valeur}
+    return {"cle": cle, "valeur": valeur}
+
+
+@router.delete("/parametres/{cle}")
+def retablir_parametre(cle: str, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
+    """Revient à la valeur par défaut du cahier des charges."""
+    p = db.get(ParametreGlobal, cle)
+    if p is not None:
+        journaliser(db, moi.id, "parametre.retablissement", f"parametre:{cle}", avant={"valeur": p.valeur},
+                    apres={"valeur": PARAMETRES_DEFAUT.get(cle)})
+        db.delete(p)
+        db.commit()
+    return {"cle": cle, "valeur": PARAMETRES_DEFAUT.get(cle)}
 
 
 @router.get("/journal")

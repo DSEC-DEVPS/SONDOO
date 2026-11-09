@@ -11,7 +11,6 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..models import (
     TABLES_SOURCES,
     Alerte,
@@ -30,7 +29,7 @@ from ..models import (
     Tentative,
 )
 from . import fichiers, reporting
-from .audit import journaliser
+from .audit import journaliser, parametre
 
 COLONNES_DATE_SOURCE = {"creation": "cree_le", "cloture": "modifie_le", "digital": "cree_le", "email": "cree_le",
                         "dimelo": "created_at", "svi": "date_debut"}
@@ -145,7 +144,7 @@ def exporter(db: Session, campagnes: list[int], debut: date, fin: date, mode: st
         details["conserves"] = _supprimer(db, lancements, campagnes, debut, fin, sources_supprimables)
     nom = f"SONDOO_export_{date.today():%Y%m%d}_{debut:%Y%m%d}-{fin:%Y%m%d}.zip"
     f = fichiers.enregistrer(db, "archive", nom, zip_tampon.getvalue(), auteur, details,
-                             jours=get_settings().conservation_exports_jours)
+                             jours=parametre(db, "conservation")["exports_jours"])
     journaliser(db, auteur, "conservation.export", f"fichier:{f.id}", apres=details)
     if ecarts and mode == "exporter_liberer":
         journaliser(db, auteur, "conservation.suppression_annulee", f"fichier:{f.id}", apres={"ecarts": details["ecarts"]})

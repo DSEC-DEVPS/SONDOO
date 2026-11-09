@@ -3,12 +3,21 @@ import { HttpClient } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { messageErreur } from '../../core/auth';
+import { Auth, messageErreur } from '../../core/auth';
 
 interface Lot {
   id: number; nom_fichier: string; type_source: string | null; origine: string; statut: string; charge_le: string;
   lignes_lues: number; nouvelles: number; deja_presentes: number; rejetees: number; erreurs: string | null;
 }
+
+const NOMS_COLONNES: Record<string, string> = {
+  numero: 'Numéro du client', numero_case: 'Numéro du case', cree_le: 'Date de création', modifie_le: 'Date de modification (clôture)',
+  groupe_traitement: 'Groupe de traitement', service: 'Service', site: 'Site', motif: 'Motif', cree_par: 'Conseiller (créé par)',
+  id_conversation: 'Identifiant de conversation', canal_social: 'Canal', source: 'Source', ident: 'Identifiant Dimelo',
+  content_thread_id: 'Fil de conversation (jointure)', source_type: 'Type de source Dimelo', source_name: 'Nom de la source Dimelo',
+  created_at: "Date de l'intervention", interaction_id: "Identifiant d'interaction", numero_col: 'Numéro appelé', dim_attribute_1: 'Attribut 1 (identification)',
+  dim_attribute_2: 'Attribut 2 (identification)', date_debut: "Début de l'appel",
+};
 
 export const TYPES_SOURCE: Record<string, string> = {
   creation: 'Créations', cloture: 'Clôtures', digital: 'Tickets digitaux', email: 'Tickets e-mail',
@@ -72,12 +81,40 @@ export const TYPES_SOURCE: Record<string, string> = {
           } @empty { <tr><td colspan="9" class="empty">Aucun fichier chargé.</td></tr> }
         </table></div>
       </div>
+
+      <div class="card">
+        <div class="row">
+          <h2 style="margin:0">Correspondance des colonnes</h2>
+          <select [ngModel]="typeCorr()" (ngModelChange)="chargerCorrespondances($event)">
+            @for (t of types; track t[0]) { <option [value]="t[0]">{{ t[1] }}</option> }
+          </select>
+        </div>
+        <p class="sub" style="margin-top:8px">Libellé de chaque colonne dans l'export. Si un export CRM, Dimelo ou Bigdata change ses en-têtes, il suffit de mettre à jour ce libellé : aucun développement n'est nécessaire.
+          Les suffixes « (Connecté à) (Case) » peuvent être omis. Les autres colonnes de l'export sont conservées telles quelles.</p>
+        @if (messageCorr()) { <div class="alert ok">{{ messageCorr() }}</div> }
+        @if (erreurCorr()) { <div class="alert danger">{{ erreurCorr() }}</div> }
+        <table>
+          <tr><th>Donnée utilisée par SONDOO</th><th>Libellé dans l'export</th><th>Libellé d'origine</th></tr>
+          @for (c of correspondances(); track c.colonne) {
+            <tr [class.modifie]="c.libelle_export !== c.defaut">
+              <td><strong>{{ nomColonne(c.colonne) }}</strong></td>
+              <td><input [(ngModel)]="c.libelle_export" [disabled]="!auth.a('responsable')" style="width:100%" /></td>
+              <td class="sub">{{ c.defaut }} @if (c.libelle_export !== c.defaut && auth.a('responsable')) { <button class="ghost" (click)="c.libelle_export = c.defaut">rétablir</button> }</td>
+            </tr>
+          }
+        </table>
+        @if (auth.a('responsable')) {
+          <div class="row" style="margin-top:12px"><button class="primary" (click)="enregistrerCorrespondances()">Enregistrer</button>
+            <span class="sub">S'applique aux prochains fichiers chargés.</span></div>
+        } @else { <p class="sub" style="margin-top:8px">Modifiable par le responsable des campagnes ou l'administrateur.</p> }
+      </div>
     </div>
   `,
   styles: `
     .lien { color: #000; font-weight: 700; cursor: pointer; text-decoration: underline; }
     .jour { margin-right: 14px; white-space: nowrap; }
     .erreurs { white-space: pre-line; background: var(--warn-soft); color: var(--warn); }
+    tr.modifie td { background: var(--orange-pale); }
   `,
 })
 export class Sources {
@@ -90,8 +127,41 @@ export class Sources {
   type = '';
   types = Object.entries(TYPES_SOURCE);
 
+  auth = inject(Auth);
+  typeCorr = signal('cloture');
+  correspondances = signal<{ colonne: string; libelle_export: string; defaut: string }[]>([]);
+  messageCorr = signal('');
+  erreurCorr = signal('');
+
   constructor() {
     this.charger();
+    this.chargerCorrespondances('cloture');
+  }
+
+  nomColonne(c: string) {
+    return NOMS_COLONNES[c] ?? c;
+  }
+
+  chargerCorrespondances(type: string) {
+    this.typeCorr.set(type);
+    this.erreurCorr.set('');
+    this.http.get<any[]>(`/api/sources/correspondances/${type}`).subscribe((c) => this.correspondances.set(c));
+  }
+
+  async enregistrerCorrespondances() {
+    const corps = this.correspondances().map(({ colonne, libelle_export }) => ({ colonne, libelle_export: libelle_export.trim() }));
+    if (corps.some((c) => !c.libelle_export)) {
+      this.erreurCorr.set('Chaque donnée doit avoir un libellé.');
+      return;
+    }
+    try {
+      this.correspondances.set(await firstValueFrom(this.http.put<any[]>(`/api/sources/correspondances/${this.typeCorr()}`, corps)));
+      this.erreurCorr.set('');
+      this.messageCorr.set(`Correspondance « ${this.libelle(this.typeCorr())} » enregistrée.`);
+      setTimeout(() => this.messageCorr.set(''), 4000);
+    } catch (e) {
+      this.erreurCorr.set(messageErreur(e));
+    }
   }
 
   libelle(t: string | null) {

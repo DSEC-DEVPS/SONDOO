@@ -13,6 +13,7 @@ const TRACES: Record<string, string> = {
   exclusions: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M5.6 5.6l12.8 12.8',
   conservation: 'M3 4h18v4H3z M5 8v12h14V8 M10 12h4',
   journal: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Z M14 3v5h5 M8.5 13h7 M8.5 17h7',
+  parametres: 'M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4',
   replier: 'M15 6l-6 6 6 6',
   deplier: 'M9 6l6 6-6 6',
   chevron: 'M6 9l6 6 6-6',

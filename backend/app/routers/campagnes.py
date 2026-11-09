@@ -22,7 +22,7 @@ from ..models import (
     Utilisateur,
 )
 from ..security import PILOTAGE, SUIVI, exiger, utilisateur_courant
-from ..services.audit import journaliser
+from ..services.audit import journaliser, parametre
 from ..services.constitution import groupes_inconnus
 
 router = APIRouter(prefix="/api/campagnes", tags=["campagnes"])
@@ -105,7 +105,7 @@ class LigneCalculette(BaseModel):
 
 def _taux_observes(db: Session, cid: int) -> dict[str, float]:
     """5.11 : sondées ÷ entrées arrivées à un statut final, sur 30 jours (annulées exclues)."""
-    depuis = datetime.now() - timedelta(days=30)
+    depuis = datetime.now() - timedelta(days=parametre(db, "majoration")["jours_observation"])
     rows = db.execute(select(Entree.ligne, Entree.statut, func.count()).join(Lancement, Lancement.id == Entree.lancement_id)
                       .where(Lancement.campagne_id == cid, Entree.final_le >= depuis, Entree.statut != "annulee")
                       .group_by(Entree.ligne, Entree.statut)).all()
@@ -122,6 +122,7 @@ def _taux_observes(db: Session, cid: int) -> dict[str, float]:
 def lire_calculette(cid: int, db: Session = Depends(get_db), _=Depends(exiger(*SUIVI))):
     _campagne(db, cid)
     observes = _taux_observes(db, cid)
+    ecart = parametre(db, "majoration")["ecart_signale"]
     lignes = []
     for l in db.scalars(select(CalculetteLigne).where(CalculetteLigne.campagne_id == cid)
                         .order_by(CalculetteLigne.ordre, CalculetteLigne.id)):
@@ -133,7 +134,7 @@ def lire_calculette(cid: int, db: Session = Depends(get_db), _=Depends(exiger(*S
             "volume_journalier": l.volume_journalier, "volume_mensuel_majore": l.volume_mensuel_majore,
             "volume_journalier_majore": l.volume_journalier_majore, "echantillon": q.echantillon(l.volume_journalier_majore),
             "taux_prevu": prevu, "taux_observe": obs, "vmm_conseille": conseil,
-            "signale": bool(prevu is not None and obs is not None and abs(prevu - obs) > 0.10),
+            "signale": bool(prevu is not None and obs is not None and abs(prevu - obs) > ecart),
             "modifie_le": l.modifie_le,
         })
     return lignes

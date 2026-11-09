@@ -25,6 +25,7 @@ export const routes: Routes = [
       { path: 'admin/exclusions', canActivate: [roles('admin')], loadComponent: () => import('./pages/admin/exclusions').then((m) => m.Exclusions) },
       { path: 'reporting', loadComponent: () => import('./pages/reporting/reporting').then((m) => m.Reporting) },
       { path: 'conservation', canActivate: [roles('admin', 'responsable')], loadComponent: () => import('./pages/admin/conservation').then((m) => m.Conservation) },
+      { path: 'admin/parametres', canActivate: [roles('admin')], loadComponent: () => import('./pages/admin/parametres').then((m) => m.Parametres) },
       { path: 'admin/journal', canActivate: [roles('admin', 'responsable')], loadComponent: () => import('./pages/admin/journal').then((m) => m.Journal) },
     ],
   },

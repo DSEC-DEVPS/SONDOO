@@ -3,18 +3,28 @@ import logging
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 
-from .config import get_settings
+from datetime import date, datetime, timedelta
+
 from .db import SessionLocal
-from datetime import date, timedelta
 
 from .services import constitution, fichiers, file_appel, sources, surveillance
+from .services.audit import dossier_partage
 
 log = logging.getLogger("sondoo.planificateur")
 
 
-def lire_dossier() -> None:
+_derniere_lecture: datetime | None = None
+
+
+def lire_dossier(forcer: bool = False) -> None:
+    """Parcourt le dossier partagé à l'intervalle choisi dans l'écran Paramètres (relu à chaque minute)."""
+    global _derniere_lecture
     with SessionLocal() as db:
-        for lot in sources.scruter_dossier(db, get_settings().dossier_partage):
+        d = dossier_partage(db)
+        if not forcer and _derniere_lecture and datetime.now() - _derniere_lecture < timedelta(minutes=d["intervalle_min"]) - timedelta(seconds=5):
+            return
+        _derniere_lecture = datetime.now()
+        for lot in sources.scruter_dossier(db, d["chemin"]):
             log.info("Fichier %s : %s (%s nouvelles lignes)", lot.nom_fichier, lot.statut, lot.nouvelles)
         for l in constitution.preparer_lancements_du_jour(db):
             log.info("Lancement #%s préparé automatiquement (%s), en attente de validation", l.id, l.campagne.nom)
@@ -52,17 +62,16 @@ def entretien_file() -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    s = get_settings()
     planif = BlockingScheduler(timezone="Africa/Bamako")
-    planif.add_job(lire_dossier, "interval", minutes=s.intervalle_lecture_min, id="dossier", max_instances=1,
-                   coalesce=True)
+    planif.add_job(lire_dossier, "interval", minutes=1, id="dossier", max_instances=1, coalesce=True)
     # La spécification prévoit 15 min ; la libération des réservations est plus fine pour respecter C-02.
     planif.add_job(rapport_mensuel, "cron", day=1, hour=6, id="rapport_mensuel", coalesce=True)
     planif.add_job(menage, "cron", hour=3, id="menage", coalesce=True)
     planif.add_job(alertes, "interval", minutes=5, id="alertes", max_instances=1, coalesce=True)
     planif.add_job(entretien_file, "interval", minutes=1, id="file", max_instances=1, coalesce=True)
-    log.info("Planificateur démarré (dossier : %s)", s.dossier_partage)
-    lire_dossier()
+    with SessionLocal() as db:
+        log.info("Planificateur démarré (dossier : %s)", dossier_partage(db)["chemin"])
+    lire_dossier(forcer=True)
     planif.start()
 
 

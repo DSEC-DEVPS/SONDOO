@@ -9,7 +9,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import JetonRafraichissement, Utilisateur
 from ..security import creer_rafraichissement, hacher, jeton_acces, revoquer_tout, utilisateur_courant, verifier
-from ..services.audit import journaliser
+from ..services.audit import journaliser, parametre
 
 router = APIRouter(prefix="/api/auth", tags=["authentification"])
 COOKIE = "sondoo_refresh"
@@ -36,7 +36,8 @@ def _reponse_jetons(db: Session, u: Utilisateur, response: Response) -> dict:
     db.commit()
     response.set_cookie(COOKIE, jti, httponly=True, secure=s.cookie_secure, samesite="strict",
                         max_age=s.refresh_hours * 3600, path="/api/auth")
-    return {"jeton": jeton_acces(u), "expire_dans": s.access_minutes * 60, "utilisateur": profil(u)}
+    return {"jeton": jeton_acces(u), "expire_dans": s.access_minutes * 60, "utilisateur": profil(u),
+            "inactivite_minutes": parametre(db, "securite")["inactivite_minutes"]}
 
 
 @router.post("/connexion")
@@ -49,7 +50,7 @@ def connexion(data: Connexion, response: Response, db: Session = Depends(get_db)
         raise HTTPException(423, "Compte verrouillé après plusieurs échecs : contactez l'administrateur.")
     if not verifier(data.mot_de_passe, u.mot_de_passe_hash):
         u.echecs_connexion += 1
-        if u.echecs_connexion >= s.echecs_avant_verrouillage:
+        if u.echecs_connexion >= parametre(db, "securite")["echecs_avant_verrouillage"]:
             u.verrouille = True
             journaliser(db, u.id, "compte.verrouillage", f"utilisateur:{u.id}")
         db.commit()
@@ -65,7 +66,7 @@ def rafraichir(response: Response, sondoo_refresh: str | None = Cookie(None), db
     j = db.get(JetonRafraichissement, sondoo_refresh) if sondoo_refresh else None
     now = datetime.now()
     if (j is None or j.revoque or j.expire_le < now
-            or j.derniere_activite < now - timedelta(minutes=s.inactivite_minutes)):
+            or j.derniere_activite < now - timedelta(minutes=parametre(db, "securite")["inactivite_minutes"])):
         raise HTTPException(401, "Session expirée : reconnectez-vous.")
     u = db.get(Utilisateur, j.utilisateur_id)
     if u is None or not u.actif or u.verrouille:

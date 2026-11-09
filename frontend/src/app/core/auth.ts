@@ -17,6 +17,7 @@ export interface Utilisateur {
 
 interface ReponseJetons {
   jeton: string;
+  inactivite_minutes?: number;
   expire_dans: number;
   utilisateur: Utilisateur;
 }
@@ -30,7 +31,8 @@ export const LIBELLES_ROLES: Record<Role, string> = {
   lecteur: 'Lecteur',
 };
 
-const INACTIVITE_MS = 30 * 60 * 1000;
+/** Déconnexion après inactivité : 30 minutes, ou la valeur de l'écran Paramètres reçue à la connexion. */
+let INACTIVITE_MS = 30 * 60 * 1000;
 
 @Injectable({ providedIn: 'root' })
 export class Auth {
@@ -51,7 +53,7 @@ export class Auth {
     }
     setInterval(() => {
       if (this.utilisateur() && Date.now() - this.derniereActivite > INACTIVITE_MS) {
-        this.deconnecter('Déconnecté après 30 minutes sans activité.');
+        this.deconnecter(`Déconnecté après ${INACTIVITE_MS / 60000} minutes sans activité.`);
       }
     }, 30_000);
   }
@@ -114,6 +116,7 @@ export class Auth {
 
   private appliquer(r: ReponseJetons) {
     this.jeton = r.jeton;
+    if (r.inactivite_minutes) INACTIVITE_MS = r.inactivite_minutes * 60 * 1000;
     this.utilisateur.set(r.utilisateur);
     this.derniereActivite = Date.now();
     clearTimeout(this.timerRenouvellement);

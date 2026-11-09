@@ -3,12 +3,11 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..db import get_db
 from ..models import TABLES_SOURCES, TYPES_SOURCE, CorrespondanceColonne, ImportLot, Utilisateur
 from ..security import exiger
 from ..services import sources
-from ..services.audit import journaliser
+from ..services.audit import dossier_partage, journaliser
 
 router = APIRouter(prefix="/api/sources", tags=["données sources"])
 acces = exiger("admin", "gestionnaire", "responsable")
@@ -37,7 +36,7 @@ async def televerser(fichier: UploadFile = File(...), type_source: str | None = 
 @router.post("/scruter")
 def scruter(db: Session = Depends(get_db), _=Depends(exiger("admin", "gestionnaire", "responsable"))):
     """Lecture immédiate du dossier partagé (en plus de la lecture planifiée)."""
-    return [_lot(l) for l in sources.scruter_dossier(db, get_settings().dossier_partage)]
+    return [_lot(l) for l in sources.scruter_dossier(db, dossier_partage(db)["chemin"])]
 
 
 @router.get("/volumes")
