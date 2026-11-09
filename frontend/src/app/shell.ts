@@ -140,24 +140,45 @@ function ecrirePreference(cle: string, v: boolean) {
         </div>
       </nav>
       <main>
-        @if (alertes().length) {
-          <div class="bandeau" [class.grave]="graves() > 0">
-            <button class="resume" (click)="alertesOuvertes.set(!alertesOuvertes())" [attr.aria-expanded]="alertesOuvertes()">
-              <span class="compte">{{ alertes().length }}</span>
-              <span class="titre">{{ alertes().length > 1 ? 'alertes' : 'alerte' }}</span>
-              <span class="msg">{{ alertes()[0].message }}</span>
-              <span class="fleche">{{ alertesOuvertes() ? 'Masquer' : 'Tout voir' }}</span>
-            </button>
-            @if (alertesOuvertes()) {
-              <ul>
-                @for (a of alertes(); track a.id) {
-                  <li [class.grave]="a.niveau === 'danger'">
-                    <span class="type">{{ types[a.type] ?? a.type }}</span> {{ a.message }}
-                    @if (a.lancement_id) { <a [routerLink]="['/lancements', a.lancement_id]">voir le lancement</a> }
-                  </li>
+        @if (voitAlertes) {
+          <div class="barre">
+            <div class="cloche-zone">
+              <button class="cloche" [class.active]="alertesOuvertes()" (click)="basculerAlertes($event)"
+                [attr.aria-expanded]="alertesOuvertes()" aria-haspopup="true"
+                [attr.aria-label]="alertes().length ? alertes().length + (alertes().length > 1 ? ' alertes' : ' alerte') : 'Aucune alerte'"
+                [title]="alertes().length ? alertes().length + (alertes().length > 1 ? ' alertes' : ' alerte') : 'Aucune alerte'">
+                <app-icone nom="cloche" [taille]="22" />
+                @if (alertes().length) {
+                  <span class="badge" [class.grave]="graves() > 0">{{ alertes().length > 99 ? '99+' : alertes().length }}</span>
                 }
-              </ul>
-            }
+              </button>
+              @if (alertesOuvertes()) {
+                <div class="panneau" role="dialog" aria-label="Alertes" (click)="$event.stopPropagation()">
+                  <div class="panneau-tete">
+                    <strong>Alertes</strong>
+                    @if (alertes().length) {
+                      <span class="sub">{{ alertes().length }} en cours{{ graves() ? ' · ' + graves() + (graves() > 1 ? ' graves' : ' grave') : '' }}</span>
+                    }
+                    <button class="fermer" (click)="alertesOuvertes.set(false)" aria-label="Fermer"><app-icone nom="fermer" [taille]="16" /></button>
+                  </div>
+                  @if (alertes().length) {
+                    <ul>
+                      @for (a of alertes(); track a.id) {
+                        <li [class.grave]="a.niveau === 'danger'">
+                          <span class="type">{{ types[a.type] ?? a.type }}</span>
+                          <span class="message">{{ a.message }}</span>
+                          @if (a.lancement_id) {
+                            <a [routerLink]="['/lancements', a.lancement_id]" (click)="alertesOuvertes.set(false)">Voir le lancement</a>
+                          }
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p class="vide">Aucune alerte en cours.</p>
+                  }
+                </div>
+              }
+            </div>
           </div>
         }
         <router-outlet />
@@ -223,20 +244,32 @@ function ecrirePreference(cle: string, v: boolean) {
     button.action:hover:not(:disabled) { background: #1a1a1a; border-color: var(--orange); color: var(--orange); }
 
     main { flex: 1; min-width: 0; }
-    .bandeau { background: var(--warn-soft); border-bottom: 1px solid #f3dc85; border-left: 6px solid var(--warn-fill); padding: 0 24px; }
-    .bandeau.grave { background: var(--danger-soft); border-left-color: var(--danger); border-bottom-color: #f2c7bb; }
-    .bandeau .resume { display: flex; gap: 10px; align-items: center; width: 100%; border: none; background: none; padding: 10px 0;
-      text-align: left; font-weight: 400; color: #000; white-space: normal; }
-    .bandeau .resume:hover { background: none; color: #000; }
-    .compte { background: #000; color: #fff; font-weight: 700; min-width: 24px; height: 24px; display: grid; place-items: center; font-size: 12px; padding: 0 6px; }
-    .titre { font-weight: 700; }
-    .msg { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .fleche { font-weight: 700; text-decoration: underline; white-space: nowrap; }
-    .bandeau ul { margin: 0 0 12px; padding-left: 18px; font-size: 13px; }
-    .bandeau li { margin: 6px 0; }
-    .bandeau li.grave { color: var(--danger-texte); }
-    .bandeau .type { font-weight: 700; margin-right: 4px; }
-    .bandeau a { margin-left: 6px; }
+    .barre { position: sticky; top: 0; z-index: 20; height: 52px; display: flex; justify-content: flex-end; align-items: center;
+      padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
+    .cloche-zone { position: relative; }
+    button.cloche { position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0;
+      background: none; border: 1px solid transparent; color: #000; }
+    button.cloche:hover:not(:disabled), button.cloche.active { background: var(--surface-2); border-color: var(--border); color: #000; }
+    .badge { position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 4px; display: grid; place-items: center;
+      background: var(--orange); color: #000; font-size: 11px; font-weight: 700; line-height: 1; }
+    .badge.grave { background: var(--danger); color: #fff; }
+    .panneau { position: absolute; top: calc(100% + 8px); right: 0; width: min(420px, calc(100vw - 32px)); max-height: 70vh;
+      display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border-fort);
+      border-top: 4px solid var(--orange); box-shadow: 0 8px 24px rgba(0, 0, 0, .15); }
+    .panneau-tete { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 16px; border-bottom: 1px solid var(--border); }
+    .panneau-tete strong { font-size: 15px; }
+    .panneau-tete .sub { flex: 1; }
+    button.fermer { margin-left: auto; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; background: none; border: none; color: var(--muted); }
+    button.fermer:hover:not(:disabled) { background: var(--surface-2); color: #000; }
+    .panneau ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+    .panneau li { display: flex; flex-direction: column; gap: 3px; padding: 12px 16px; border-bottom: 1px solid var(--border);
+      border-left: 4px solid var(--warn-fill); font-size: 13px; }
+    .panneau li:last-child { border-bottom: none; }
+    .panneau li.grave { border-left-color: var(--danger); background: var(--danger-soft); }
+    .panneau .type { font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    .panneau li.grave .type { color: var(--danger-texte); }
+    .panneau li a { align-self: flex-start; font-weight: 700; font-size: 13px; }
+    .vide { padding: 20px 16px; margin: 0; color: var(--muted); }
   `,
 })
 export class Shell {
@@ -263,9 +296,22 @@ export class Shell {
   initiales = computed(() => (this.auth.utilisateur()?.nom ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((m) => m[0]).join('').toUpperCase());
   libelleRole = computed(() => (this.auth.role() ? LIBELLES_ROLES[this.auth.role()!] : ''));
 
+  voitAlertes = this.auth.a(...CONFIGURENT_CAMPAGNES);
+
   constructor() {
     const minuteurs: ReturnType<typeof setInterval>[] = [];
-    if (this.auth.a(...CONFIGURENT_CAMPAGNES)) {
+    // Le panneau des alertes se ferme au clic ailleurs ou avec Échap
+    const fermer = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      this.alertesOuvertes.set(false);
+    };
+    document.addEventListener('click', fermer);
+    document.addEventListener('keydown', fermer);
+    inject(DestroyRef).onDestroy(() => {
+      document.removeEventListener('click', fermer);
+      document.removeEventListener('keydown', fermer);
+    });
+    if (this.voitAlertes) {
       this.http.get<any[]>('/api/campagnes').subscribe((c) => this.campagnes.set(c));
       // Les alertes sont calculées par le serveur ; l'écran les relit au rythme des autres écrans de suivi
       const lireAlertes = () => this.http.get<any[]>('/api/supervision/alertes').subscribe({ next: (a) => this.alertes.set(a), error: () => {} });
@@ -290,6 +336,10 @@ export class Shell {
     if (typeof l.libelle === 'string') return l.libelle;
     const r = this.auth.role();
     return (r && l.libelle[r]) || l.libelle.defaut || '';
+  }
+  basculerAlertes(e: Event) {
+    e.stopPropagation();
+    this.alertesOuvertes.set(!this.alertesOuvertes());
   }
   basculerMenu() {
     this.replie.set(!this.replie());
