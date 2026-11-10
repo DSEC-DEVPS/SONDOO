@@ -35,6 +35,16 @@ python backend/scripts/generer_demo.py depot 2500
 
 Ce script écrit dans `depot/` des exports fictifs de la veille pour les cinq campagnes : clôtures, créations, export SVI, tickets digitaux et e-mail, interventions Dimelo, plus les créations de la semaine précédente pour l'OE. Le planificateur les charge tout seul dans les 5 minutes ; le bouton « Lire le dossier partagé maintenant » le fait tout de suite.
 
+### Consulter la base de données
+
+MySQL n'est joignable que depuis le poste qui fait tourner Docker (port lié à `127.0.0.1`).
+
+- **Dans le navigateur (Adminer)** : `docker compose --profile outils up -d adminer`, puis <http://localhost:8081>.
+  Système `MySQL`, serveur `mysql`, utilisateur `sondoo`, mot de passe = `SONDOO_MYSQL_PASSWORD` du fichier `.env`, base `sondoo`.
+- **Avec un client (DBeaver, MySQL Workbench…)** : hôte `127.0.0.1`, port `3307` (variable `SONDOO_MYSQL_PORT`), mêmes identifiants.
+
+Adminer s'arrête avec `docker compose stop adminer` ; il ne démarre jamais avec un simple `docker compose up`.
+
 ## Ce que couvre la livraison
 
 - **Sources (section 3)** : lecture du dossier partagé en lecture seule toutes les 5 minutes, et glisser-déposer. Chaque fichier est reconnu d'après ses colonnes. Le chargement est idempotent grâce à l'empreinte SHA-256 de chaque ligne. La correspondance des colonnes est paramétrable. Les 6 types de sources sont chargés.
