@@ -10,3 +10,6 @@ frontend/.angular/
 # Exports déposés pour le chargement : données clients, jamais versionnées
 depot/*
 !depot/.gitkeep
+
+# Fichiers temporaires de Word/Excel
+~$*
