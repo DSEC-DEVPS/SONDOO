@@ -13,3 +13,6 @@ depot/*
 
 # Fichiers temporaires de Word/Excel
 ~$*
+
+# Documents métier internes : jamais dans le dépôt
+*.docx
