@@ -45,7 +45,7 @@ const RESULTATS: Record<string, [string, string][]> = {
                 <strong>{{ issue(t.issue) }}</strong> @if (t.fin) { ({{ duree(t.debut, t.fin) }}) }
                 @if (t.signalee) { <span class="badge danger">{{ t.motif_signalement }}</span> } @if (t.note) { <div class="sub">{{ t.note }}</div> }</div>
             } @empty { <p class="sub">Aucune tentative.</p> }
-            @if (auth.a('superviseur') && !final(f.statut)) {
+            @if (auth.peut('supervision.affecter') && !final(f.statut)) {
               <h3 style="margin-top:12px">Affectation</h3>
               <div class="row">
                 <select [(ngModel)]="agentChoisi"><option [ngValue]="null">Toute l'équipe (file partagée)</option>
@@ -83,7 +83,7 @@ const RESULTATS: Record<string, [string, string][]> = {
                 <strong>{{ c.type === 'relecture' ? 'Relecture' : 'Contre-appel' }}</strong> · {{ raison(c.raison) }} ·
                 <span class="badge" [class.warn]="c.statut === 'a_controler'">{{ c.statut }}</span>
                 @if (c.commentaire) { <div class="sub">{{ c.commentaire }}</div> }
-                @if (auth.a('superviseur') && c.statut === 'a_controler') {
+                @if (auth.peut('supervision.noter') && c.statut === 'a_controler') {
                   <div class="row" style="margin-top:6px">
                     <input placeholder="Commentaire" [(ngModel)]="commentaire" style="flex:1" />
                     @for (r of resultats(c.type); track r[0]) { <button (click)="noter(c, r[0])">{{ r[1] }}</button> }
@@ -91,7 +91,7 @@ const RESULTATS: Record<string, [string, string][]> = {
                 }
               </div>
             }
-            @if (auth.a('superviseur') && f.statut === 'sondee' && !aRelecture(f)) {
+            @if (auth.peut('supervision.controler') && f.statut === 'sondee' && !aRelecture(f)) {
               <button style="margin-top:8px" (click)="relire()">Mettre en relecture</button>
             }
           </div>
@@ -131,11 +131,11 @@ export class FicheEntree {
   agentChoisi: number | null = null;
 
   questions = computed<Question[]>(() => (this.fiche()?.questionnaire ? toutesQuestions(this.fiche().questionnaire) : []));
-  peutCorriger = computed(() => this.auth.a('superviseur') && this.fiche()?.statut === 'sondee');
+  peutCorriger = computed(() => this.auth.peut('supervision.corriger') && this.fiche()?.statut === 'sondee');
 
   constructor() {
     effect(() => this.charger(this.entreeId()));
-    if (this.auth.a('superviseur')) {
+    if (this.auth.peut('supervision.affecter')) {
       this.http.get<any>('/api/supervision/equipe').subscribe((e) => this.agents.set(e.agents));
     }
   }

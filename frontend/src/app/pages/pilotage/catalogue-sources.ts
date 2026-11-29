@@ -120,7 +120,7 @@ export class CatalogueSources {
     this.charger();
   }
   gere() {
-    return this.auth.a('responsable');
+    return this.auth.peut('sources.parametrer');
   }
   charger() {
     this.http.get<TypeSource[]>('/api/sources/types').subscribe((t) => this.types_.set(t));

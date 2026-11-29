@@ -67,9 +67,9 @@ const STATUTS: Record<string, [string, string]> = { brouillon: ['brouillon', 'wa
             @if (v.statut === 'brouillon' && pilote()) {
               @if (modifie()) { <span class="badge warn">modifications non enregistrées</span> }
               <button (click)="enregistrer(v)" [disabled]="!modifie()">Enregistrer le brouillon</button>
-              <button class="primary" [disabled]="!auth.a('responsable')" (click)="publier(v)" [title]="auth.a('responsable') ? '' : 'Réservé au responsable des campagnes'">Publier</button>
+              <button class="primary" [disabled]="!auth.peut('questionnaires.publier') || !campagne().geree" (click)="publier(v)" [title]="auth.peut('questionnaires.publier') ? '' : 'Réservé au responsable des campagnes'">Publier</button>
             }
-            @if (v.statut === 'publie' && auth.a('responsable')) { <button class="danger" (click)="archiver(v)">Archiver</button> }
+            @if (v.statut === 'publie' && auth.peut('questionnaires.publier') && campagne().geree) { <button class="danger" (click)="archiver(v)">Archiver</button> }
           </div>
           <div class="cote">
             <div class="gauche">
@@ -129,7 +129,7 @@ export class Questionnaires {
   fictive = { service: '7400', site: 'CM', motif: 'Réclamation facture', date_ticket: '24/10/2026', canal: 'WhatsApp',
     groupe: 'BACKOFFICE_CM', agent: 'Aminata' };
 
-  pilote = computed(() => this.auth.a('gestionnaire', 'responsable'));
+  pilote = computed(() => this.auth.peut('questionnaires.modifier') && this.campagne()?.geree !== false);
 
   constructor() {
     this.http.get<any[]>('/api/campagnes').subscribe((c) => this.campagnes.set(c));

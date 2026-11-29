@@ -13,6 +13,12 @@ export interface Utilisateur {
   matricule: string | null;
   equipe_id: number | null;
   doit_changer_mdp: boolean;
+  profil?: string;
+  profil_libelle?: string;
+  /** Droits effectifs (matrice des droits, dérogations comprises) */
+  permissions?: string[];
+  site?: { id: number; nom: string; vision_globale: boolean } | null;
+  vision_globale?: boolean;
 }
 
 interface ReponseJetons {
@@ -62,7 +68,13 @@ export class Auth {
     return this.jeton;
   }
 
-  /** Permission : l'utilisateur a l'un de ces rôles. L'administrateur peut tout faire. */
+  /** Permission de la matrice des droits (dérogations comprises) : l'écran ne montre que ce qui est permis. */
+  peut(...codes: string[]) {
+    const p = this.utilisateur()?.permissions ?? [];
+    return codes.some((c) => p.includes(c));
+  }
+
+  /** Famille du profil : l'un des 6 rôles d'origine. L'administrateur peut tout faire. */
   a(...roles: Role[]) {
     const r = this.role();
     return !!r && (r === 'admin' || roles.includes(r));
@@ -172,6 +184,14 @@ export const roles =
   () => {
     const auth = inject(Auth);
     return auth.a(...autorises) || inject(Router).parseUrl('/');
+  };
+
+/** Garde de route : l'une de ces permissions suffit. */
+export const permis =
+  (...codes: string[]): CanActivateFn =>
+  () => {
+    const auth = inject(Auth);
+    return auth.peut(...codes) || inject(Router).parseUrl('/');
   };
 
 /** Message d'erreur lisible depuis une réponse de l'API. */

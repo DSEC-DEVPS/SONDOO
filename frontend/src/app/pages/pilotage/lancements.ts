@@ -17,7 +17,7 @@ export const STATUTS_LANCEMENT: Record<string, [string, string]> = {
   template: `
     <div class="page">
       <div class="page-head"><div><h1>Lancements</h1><p class="sub">Une exécution d'une campagne pour une date de référence.</p></div></div>
-      @if (auth.a('gestionnaire', 'responsable')) {
+      @if (auth.peut('lancements.calculer')) {
         <div class="card">
           <h2>Nouveau lancement</h2>
           <div class="row">
@@ -45,16 +45,18 @@ export const STATUTS_LANCEMENT: Record<string, [string, string]> = {
         </div>
       }
       <div class="card"><div class="table-wrap"><table>
-        <tr><th>N°</th><th>Campagne</th><th>Date de référence</th><th>Statut</th><th class="n">Entrées</th><th class="n">Sondées</th><th>Date limite</th><th>Créé le</th></tr>
+        <tr><th>N°</th><th>Campagne</th><th>Traité par</th><th>Date de référence</th><th>Statut</th><th class="n">Entrées</th><th class="n">Sondées</th><th>Date limite</th><th>Créé le</th></tr>
         @for (l of lancements(); track l.id) {
           <tr>
-            <td><a [routerLink]="['/lancements', l.id]">#{{ l.id }}</a></td><td>{{ l.campagne }}</td><td>{{ l.date_reference | date: 'dd/MM/yyyy' }}</td>
+            <td><a [routerLink]="['/lancements', l.id]">#{{ l.id }}</a></td><td>{{ l.campagne }}<div class="sub">géré par {{ l.site_gestionnaire }}</div></td>
+            <td>{{ l.site_executant ?? '—' }}@if (l.equipes?.length) { <span class="sub"> · {{ l.equipes.length }} équipe(s)</span> }</td>
+            <td>{{ l.date_reference | date: 'dd/MM/yyyy' }}</td>
             <td><span class="badge {{ statut(l.statut)[1] }}">{{ statut(l.statut)[0] }}</span> @if (l.en_pause) { <span class="badge warn">En pause</span> }
               @if (l.blocages?.length) { <span class="badge danger">Bloqué</span> }</td>
             <td class="n">{{ l.entrees }}</td><td class="n">{{ l.sondees }}</td>
             <td>{{ l.date_limite | date: 'dd/MM HH:mm' }}</td><td>{{ l.cree_le | date: 'dd/MM/yyyy HH:mm' }}</td>
           </tr>
-        } @empty { <tr><td colspan="8" class="empty">Aucun lancement.</td></tr> }
+        } @empty { <tr><td colspan="9" class="empty">Aucun lancement.</td></tr> }
       </table></div></div>
     </div>
   `,
@@ -79,7 +81,8 @@ export class Lancements {
 
   constructor() {
     this.http.get<any[]>('/api/campagnes').subscribe((c) => {
-      c = c.filter((x) => x.actif && x.capacites);
+      // Seules les campagnes gérées par le site se lancent d'ici
+      c = c.filter((x) => x.actif && x.capacites && x.geree !== false);
       this.campagnes.set(c);
       if (c[0]) this.choisirCampagne(c[0].id);
     });

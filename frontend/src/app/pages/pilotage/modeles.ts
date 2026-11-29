@@ -27,12 +27,10 @@ interface ModeleResume {
           <p class="sub">Un modèle décrit le déroulé d'un lancement : sources, filtres, découpage en lignes, dimensionnement.
             Une campagne utilise un modèle et lui donne ses réglages. Ajouter une campagne ne demande aucun développement.</p>
         </div>
-        @if (auth.a('responsable')) {
-          <div class="row">
-            <button (click)="ouvrirModele()">Nouveau modèle</button>
-            <button class="primary" (click)="ouvrirCampagne(null)">Nouvelle campagne</button>
-          </div>
-        }
+        <div class="row">
+          @if (auth.peut('modeles.gerer')) { <button (click)="ouvrirModele()">Nouveau modèle</button> }
+          @if (auth.peut('campagnes.creer')) { <button class="primary" (click)="ouvrirCampagne(null)">Nouvelle campagne</button> }
+        </div>
       </div>
       @if (erreur()) { <div class="alert danger">{{ erreur() }}</div> }
 
@@ -102,7 +100,7 @@ interface ModeleResume {
               @for (c of m.campagnes; track c.id) { <a [routerLink]="['/campagnes', c.id]">{{ c.nom }}</a> } @empty { <span class="sub">aucune</span> }
               <span class="spacer"></span>
               <a [routerLink]="['/modeles', m.id]">Ouvrir le modèle</a>
-              @if (auth.a('responsable') && m.publiee && m.actif) { <button (click)="ouvrirCampagne(m.id)">Créer une campagne</button> }
+              @if (auth.peut('campagnes.creer') && m.publiee && m.actif) { <button (click)="ouvrirCampagne(m.id)">Créer une campagne</button> }
             </div>
           </div>
         }
@@ -142,7 +140,7 @@ export class Modeles {
     this.http.get<any>('/api/modeles/catalogue').subscribe((c) =>
       this.sources.set(Object.fromEntries(c.sources.map((s: any) => [s.code, s.nom]))));
     const q = inject(ActivatedRoute).snapshot.queryParamMap;
-    if (q.get('nouvelle') && this.auth.a('responsable')) this.formCampagne.set(true);
+    if (q.get('nouvelle') && this.auth.peut('campagnes.creer')) this.formCampagne.set(true);
   }
 
   charger() {

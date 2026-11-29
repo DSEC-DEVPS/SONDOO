@@ -453,7 +453,7 @@ export class ModelePage {
   apercuVolume: number | null = null;
 
   brouillon = computed(() => this.version()?.statut === 'brouillon');
-  peutModifier = computed(() => this.auth.a('responsable'));
+  peutModifier = computed(() => this.auth.peut('modeles.gerer'));
   sourcesCatalogue = computed<SourceCat[]>(() => this.catalogue()?.sources ?? []);
   nomsCampagnes = computed(() => (this.fiche()?.campagnes ?? []).map((c: any) => c.nom).join(', '));
   campagnesApercu = computed(() => {

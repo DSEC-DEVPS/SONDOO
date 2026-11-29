@@ -101,12 +101,12 @@ export const TYPES_SOURCE: Record<string, string> = {
           @for (c of correspondances(); track c.colonne) {
             <tr [class.modifie]="c.libelle_export !== c.defaut">
               <td><strong>{{ nomColonne(c.colonne) }}</strong></td>
-              <td><input [(ngModel)]="c.libelle_export" [disabled]="!auth.a('responsable')" style="width:100%" /></td>
-              <td class="sub">{{ c.defaut }} @if (c.libelle_export !== c.defaut && auth.a('responsable')) { <button class="ghost" (click)="c.libelle_export = c.defaut">rétablir</button> }</td>
+              <td><input [(ngModel)]="c.libelle_export" [disabled]="!auth.peut('sources.parametrer')" style="width:100%" /></td>
+              <td class="sub">{{ c.defaut }} @if (c.libelle_export !== c.defaut && auth.peut('sources.parametrer')) { <button class="ghost" (click)="c.libelle_export = c.defaut">rétablir</button> }</td>
             </tr>
           }
         </table>
-        @if (auth.a('responsable')) {
+        @if (auth.peut('sources.parametrer')) {
           <div class="row" style="margin-top:12px"><button class="primary" (click)="enregistrerCorrespondances()">Enregistrer</button>
             <span class="sub">S'applique aux prochains fichiers chargés.</span></div>
         } @else { <p class="sub" style="margin-top:8px">Modifiable par le responsable des campagnes ou l'administrateur.</p> }

@@ -30,12 +30,25 @@ const JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 
         @switch (onglet()) {
           @case ('fiche') {
+            @if (!f.geree) { <div class="alert info">Campagne gérée par un autre site : votre site traite certains de ses lancements et la consulte en lecture.</div> }
+            <div class="card">
+              <h2>Sites</h2>
+              <div class="row">
+                <label class="field">Site qui gère la campagne
+                  <select [(ngModel)]="f.site_id" [disabled]="!f.vision_globale">@for (s of sites(); track s.id) { <option [ngValue]="s.id">{{ s.nom }}</option> }</select></label>
+                <label class="field">Site qui traite ses lancements
+                  <select [(ngModel)]="f.site_executant_id" [disabled]="!f.geree || !auth.peut('campagnes.parametrer')">
+                    <option [ngValue]="null">Le site exécutant par défaut ({{ siteDefaut() }})</option>
+                    @for (s of sites(); track s.id) { <option [ngValue]="s.id" [disabled]="!s.actif">{{ s.nom }}</option> }</select></label>
+              </div>
+              <p class="sub">Exception propre à cette campagne : ses lancements iront à ce site à la validation. L'assignation reste modifiable lancement par lancement.</p>
+            </div>
             <div class="card">
               <h2>Exclusion</h2>
               <div class="row">
                 <label class="field">Délai d'exclusion DEJA SONDE (jours)
-                  <input type="number" class="num" [(ngModel)]="f.delai_exclusion_jours" [disabled]="!auth.a('responsable')" /></label>
-                @if (!auth.a('responsable')) { <span class="sub">Modifiable par le responsable des campagnes.</span> }
+                  <input type="number" class="num" [(ngModel)]="f.delai_exclusion_jours" [disabled]="!auth.peut('campagnes.delai_exclusion')" /></label>
+                @if (!auth.peut('campagnes.delai_exclusion')) { <span class="sub">Modifiable par le responsable des campagnes.</span> }
               </div>
             </div>
             <div class="card">
@@ -61,7 +74,7 @@ const JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
               <div class="card">
                 <h2>Réglages du modèle</h2>
                 <p class="sub">Valeurs propres à cette campagne, utilisées par les filtres et les règles de son modèle.</p>
-                <app-reglages [parametres]="f.capacites.parametres" [(valeurs)]="reglages" [lectureSeule]="!auth.a('gestionnaire', 'responsable')" />
+                <app-reglages [parametres]="f.capacites.parametres" [(valeurs)]="reglages" [lectureSeule]="!auth.peut('campagnes.parametrer') || !f.geree" />
               </div>
             }
             @if (f.capacites?.preparation_auto) {
@@ -71,7 +84,7 @@ const JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
                 <p class="sub">Le calcul est fait par le planificateur ; la validation reste toujours humaine.</p>
               </div>
             }
-            <button class="primary" (click)="enregistrerFiche(f)">Enregistrer la fiche</button>
+            @if (f.geree && auth.peut('campagnes.parametrer')) { <button class="primary" (click)="enregistrerFiche(f)">Enregistrer la fiche</button> }
 
             @if (f.capacites?.capacite || f.capacites?.volume || f.capacites?.planchers?.length) {
               <div class="card" style="margin-top:16px">
@@ -185,6 +198,8 @@ export class CampagnePage {
   pq: any = {};
   reglages: Record<string, any> = {};
   private liste = inject(ListeCampagnes);
+  sites = signal<any[]>([]);
+  siteDefaut = computed(() => this.sites().find((s) => s.executant_defaut)?.nom ?? 'aucun');
   private nomsSources = signal<Record<string, string>>({});
 
   /** Les onglets suivent le modèle : la calculette seulement s'il en a une, la table de correspondance s'il l'utilise. */
@@ -209,6 +224,7 @@ export class CampagnePage {
   totalEchantillons = computed(() => this.calculette().reduce((s, l) => s + this.arrondi(l.volume_journalier_majore), 0));
 
   constructor() {
+    this.http.get<any[]>('/api/admin/sites').subscribe((s) => this.sites.set(s));
     this.http.get<any>('/api/modeles/catalogue').subscribe((c) =>
       this.nomsSources.set(Object.fromEntries(c.sources.map((x: any) => [x.code, x.nom]))));
     effect(() => {
@@ -267,12 +283,12 @@ export class CampagnePage {
   }
 
   async enregistrerFiche(f: any) {
-    const { id, type, parametres_quota, modele_id, modele, capacites, reglages, ...corps } = f;
+    const { id, type, parametres_quota, modele_id, modele, capacites, reglages, geree, vision_globale, ...corps } = f;
     // Les réglages du modèle sont rangés avec les autres réglages de la campagne
     corps.filtres = { ...(corps.filtres ?? {}), ...this.reglages };
     try {
       const r = await firstValueFrom(this.http.put<any>(`/api/campagnes/${id}`, corps));
-      this.fiche.set({ ...r, parametres_quota });
+      this.fiche.set({ ...r, parametres_quota, geree, vision_globale });
       this.reglages = JSON.parse(JSON.stringify(r.reglages ?? {}));
       this.liste.recharger();
       this.notifier('Fiche enregistrée. Les nouveaux paramètres valent pour les lancements suivants.');

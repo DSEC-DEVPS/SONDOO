@@ -187,7 +187,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
         @case ('rapports') {
           <div class="card">
             <div class="row"><h2 style="margin:0">Rapports mensuels</h2><span class="spacer"></span>
-              @if (auth.a('gestionnaire', 'responsable')) { <input type="month" [(ngModel)]="moisRapport" /><button (click)="genererRapport()">Produire maintenant</button> }</div>
+              @if (auth.peut('reporting.rapports_generer')) { <input type="month" [(ngModel)]="moisRapport" /><button (click)="genererRapport()">Produire maintenant</button> }</div>
             <p class="sub">Produits automatiquement le 1er de chaque mois pour le mois écoulé : synthèse, suivi COPC, lignes, agents, verbatims.</p>
             <table>
               <tr><th>Mois</th><th>Fichier</th><th>Produit le</th><th></th></tr>
@@ -250,8 +250,8 @@ export class Reporting {
   onglets = computed<[Onglet, string][]>(() => {
     const o: [Onglet, string][] = [['tableau', 'Tableau de bord'], ['axes', 'Par axe'], ['copc', 'Suivi COPC'], ['verbatims', 'Verbatims']];
     if (!this.auth.est('agent')) o.push(['agents', 'Agents']);
-    if (this.auth.a('gestionnaire', 'responsable')) o.push(['clients', 'Clients très insatisfaits']);
-    if (this.auth.a('admin', 'gestionnaire', 'responsable', 'lecteur')) o.push(['rapports', 'Rapports mensuels']);
+    if (this.auth.peut('reporting.clients')) o.push(['clients', 'Clients très insatisfaits']);
+    if (this.auth.peut('reporting.rapports')) o.push(['rapports', 'Rapports mensuels']);
     return o;
   });
   indicateurCourbe = computed(() => INDICATEURS.find((i) => i.cle === this.courbeSur())!);

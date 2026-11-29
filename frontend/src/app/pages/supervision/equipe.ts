@@ -54,7 +54,7 @@ type Onglet = 'equipe' | 'relectures' | 'contre_appels' | 'signalements' | 'port
             <h2>Agents</h2>
             <div class="table-wrap"><table>
               <tr><th>Agent</th><th>Statut</th><th>Depuis</th><th>Entrée en cours</th><th class="n">Sondés</th><th>Objectif</th><th class="n">Tentatives</th>
-                <th class="n">Non joints</th><th class="n">Durée moy. d'un sondage</th><th>Temps du jour</th><th class="n">Signalées</th>@if (auth.a('superviseur')) { <th></th> }</tr>
+                <th class="n">Non joints</th><th class="n">Durée moy. d'un sondage</th><th>Temps du jour</th><th class="n">Signalées</th>@if (auth.peut('supervision.affecter')) { <th></th> }</tr>
               @for (a of agents(); track a.id) {
                 <tr>
                   <td>{{ a.nom }}</td><td><span class="badge {{ statut(a.statut)[1] }}">{{ statut(a.statut)[0] }}</span></td>
@@ -66,7 +66,7 @@ type Onglet = 'equipe' | 'relectures' | 'contre_appels' | 'signalements' | 'port
                   <td class="n">{{ a.duree_sonde ? (a.duree_sonde / 60 | number: '1.1-1') + ' min' : '—' }}</td>
                   <td class="sub temps">{{ temps(a.temps) }}</td>
                   <td class="n">@if (a.signalees) { <span class="badge danger">{{ a.signalees }}</span> } @else { 0 }</td>
-                  @if (auth.a('superviseur')) { <td><button class="ghost" (click)="reaffecter(a)">Réaffecter</button></td> }
+                  @if (auth.peut('supervision.affecter')) { <td><button class="ghost" (click)="reaffecter(a)">Réaffecter</button></td> }
                 </tr>
               } @empty { <tr><td colspan="12" class="empty">Aucun agent dans l'équipe.</td></tr> }
             </table></div>
@@ -106,7 +106,7 @@ type Onglet = 'equipe' | 'relectures' | 'contre_appels' | 'signalements' | 'port
           <div class="card">
             <h2>Contre-appels de contrôle</h2>
             <p class="sub">Rappelez un petit échantillon de clients déclarés « Sondé » ou « Injoignable » et notez ce que le client confirme.</p>
-            @if (auth.a('superviseur')) {
+            @if (auth.peut('supervision.controler')) {
               <div class="row" style="margin-bottom:12px">
                 <select [(ngModel)]="lancementContre">@for (l of lancements(); track l.id) { <option [ngValue]="l.id">#{{ l.id }} {{ l.campagne }}</option> }</select>
                 <input type="number" class="num" min="1" max="200" [(ngModel)]="nombreContre" />
@@ -132,7 +132,7 @@ type Onglet = 'equipe' | 'relectures' | 'contre_appels' | 'signalements' | 'port
               @for (s of signalements(); track s.id) {
                 <tr><td>{{ s.cree_le | date: 'dd/MM HH:mm' }}</td><td>{{ s.agent }}</td><td><span class="badge warn">{{ motifSignalement(s.motif) }}</span></td>
                   <td>{{ s.commentaire }}</td><td><a href="" (click)="$event.preventDefault(); entree.set(s.entree_id)">#{{ s.entree_id }}</a> <span class="sub">{{ s.motif_ticket }}</span></td>
-                  <td>@if (s.statut === 'ouvert' && auth.a('superviseur')) { <button (click)="traiter(s)">Marquer traité</button> } @else { <span class="sub">{{ s.reponse }}</span> }</td></tr>
+                  <td>@if (s.statut === 'ouvert' && auth.peut('supervision.signalements')) { <button (click)="traiter(s)">Marquer traité</button> } @else { <span class="sub">{{ s.reponse }}</span> }</td></tr>
               } @empty { <tr><td colspan="6" class="empty">Aucun signalement.</td></tr> }
             </table>
           </div>
@@ -142,7 +142,7 @@ type Onglet = 'equipe' | 'relectures' | 'contre_appels' | 'signalements' | 'port
           <div class="card">
             <h2>Attribuer un portefeuille</h2>
             <p class="sub">Un lot d'entrées réservé à un agent, qui les traite dans l'ordre de son choix (clients B2B dédiés, par exemple).</p>
-            @if (auth.a('superviseur')) {
+            @if (auth.peut('supervision.affecter')) {
               <div class="row">
                 <label class="field">Agent <select [(ngModel)]="pf.agent_id">@for (a of agents(); track a.id) { <option [ngValue]="a.id">{{ a.nom }}</option> }</select></label>
                 <label class="field">Lancement <select [(ngModel)]="pf.lancement_id" (ngModelChange)="chargerLignes()">@for (l of lancements(); track l.id) { <option [ngValue]="l.id">#{{ l.id }} {{ l.campagne }}</option> }</select></label>
@@ -158,7 +158,7 @@ type Onglet = 'equipe' | 'relectures' | 'contre_appels' | 'signalements' | 'port
               <tr><th>Agent</th><th>Lancement</th><th class="n">Entrées non terminées</th><th></th></tr>
               @for (p of portefeuilles(); track p.agent_id + '-' + p.lancement_id) {
                 <tr><td>{{ p.agent }}</td><td><a [routerLink]="['/lancements', p.lancement_id]">#{{ p.lancement_id }}</a></td><td class="n">{{ p.entrees }}</td>
-                  <td>@if (auth.a('superviseur')) { <button class="ghost danger" (click)="retirer(p)">Rendre à la file</button> }</td></tr>
+                  <td>@if (auth.peut('supervision.affecter')) { <button class="ghost danger" (click)="retirer(p)">Rendre à la file</button> }</td></tr>
               } @empty { <tr><td colspan="4" class="empty">Aucun portefeuille.</td></tr> }
             </table>
           </div>

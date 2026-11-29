@@ -4,6 +4,7 @@ import { Component, DestroyRef, computed, effect, inject, input, signal } from '
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
+import { Assignation } from '../../shared/assignation';
 import { FicheEntree } from '../../shared/fiche-entree';
 import { STATUTS_LANCEMENT } from './lancements';
 
@@ -14,7 +15,7 @@ export const STATUTS_ENTREE: Record<string, string> = {
 
 @Component({
   selector: 'app-lancement',
-  imports: [DatePipe, DecimalPipe, PercentPipe, KeyValuePipe, FormsModule, FicheEntree],
+  imports: [DatePipe, DecimalPipe, PercentPipe, KeyValuePipe, FormsModule, FicheEntree, Assignation],
   template: `
     <div class="page">
       @if (l(); as l) {
@@ -26,14 +27,14 @@ export const STATUTS_ENTREE: Record<string, string> = {
               @if (l.date_limite) { · date limite {{ l.date_limite | date: 'dd/MM/yyyy HH:mm' }} }</p>
           </div>
           <div class="row">
-            @if (l.statut === 'valide' && auth.a('superviseur', 'gestionnaire', 'responsable')) {
+            @if (l.statut === 'valide' && auth.peut('lancements.piloter')) {
               <label class="field">Priorité <input type="number" class="num" [ngModel]="l.priorite" (change)="piloter({ priorite: +$any($event.target).value })" /></label>
               <button (click)="piloter({ en_pause: !l.en_pause })">{{ l.en_pause ? 'Reprendre' : 'Mettre en pause' }}</button>
             }
-            @if (l.statut !== 'calcule' && l.valide_le && auth.a('gestionnaire', 'responsable', 'admin')) {
+            @if (l.statut !== 'calcule' && l.valide_le && auth.peut('lancements.rejouer') && l.gere) {
               <button (click)="rejouer()">Rejouer le tirage</button>
             }
-            @if ((l.statut === 'calcule' || l.statut === 'valide') && auth.a('responsable')) {
+            @if ((l.statut === 'calcule' || l.statut === 'valide') && auth.peut('lancements.annuler') && l.gere) {
               <button class="danger" (click)="annuler()">Annuler le lancement</button>
             }
           </div>
@@ -48,6 +49,7 @@ export const STATUTS_ENTREE: Record<string, string> = {
         }
         @for (a of l.alertes; track a) { <div class="alert warn">{{ a }}</div> }
         @for (b of l.blocages; track b) { <div class="alert danger">{{ b }} <a [href]="'/campagnes/' + l.campagne_id">Paramétrer les correspondances</a></div> }
+        <app-assignation [lancement]="l" (modifie)="rafraichir()" />
 
         @if (l.statut === 'calcule') {
           <div class="grid-2">
@@ -67,7 +69,7 @@ export const STATUTS_ENTREE: Record<string, string> = {
               <div class="kpis"><div class="kpi"><div class="v">{{ totalQuotas() | number }}</div><div class="l">clients à tirer</div></div>
                 @if (detail()?.capacite) { <div class="kpi"><div class="v">{{ detail().capacite }}</div><div class="l">capacité</div></div> }</div>
               @for (e of erreursGrille(); track e) { <div class="alert danger">{{ e }}</div> }
-              <button class="primary big" [disabled]="!auth.a('gestionnaire', 'responsable') || erreursGrille().length || l.blocages.length || enCours()" (click)="valider()">Valider le lancement</button>
+              <button class="primary big" [disabled]="!auth.peut('lancements.valider') || !l.gere || erreursGrille().length || l.blocages.length || enCours()" (click)="valider()">Valider le lancement</button>
             </div>
           </div>
           <div class="card">
@@ -79,7 +81,7 @@ export const STATUTS_ENTREE: Record<string, string> = {
                   <td>{{ g.ligne }} @if (g.tout_prendre) { <span class="badge info">tout prendre</span> }</td>
                   <td class="n">{{ g.echantillon }}</td><td class="n">{{ g.disponible }}</td><td class="n">{{ g.quota_calcule }}</td>
                   <td class="n">@if (g.tout_prendre) { {{ g.disponible }} } @else {
-                    <input type="number" class="num" min="0" [max]="g.disponible" [ngModel]="g.quota_final" (change)="ajuster(g, +$any($event.target).value)" [disabled]="!auth.a('gestionnaire', 'responsable')" /> }</td>
+                    <input type="number" class="num" min="0" [max]="g.disponible" [ngModel]="g.quota_final" (change)="ajuster(g, +$any($event.target).value)" [disabled]="!auth.peut('lancements.calculer') || !l.gere" /> }</td>
                   <td>@if (g.objectif_mensuel) {
                     <div class="row"><div class="bar" [class.ok]="g.sondes_mois >= g.objectif_mensuel"><i [style.width.%]="min(100, 100 * g.sondes_mois / g.objectif_mensuel)"></i></div>
                       <span class="sub">{{ g.sondes_mois }} / {{ g.objectif_mensuel }} ({{ g.sondes_mois / g.objectif_mensuel | percent }})</span></div> }</td>
