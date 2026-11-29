@@ -42,6 +42,12 @@ def matrice(db: Session = Depends(get_db), _=Depends(gestion)):
     }
 
 
+@router.get("/profils")
+def profils(db: Session = Depends(get_db), _=Depends(permission("admin.utilisateurs"))):
+    """Profils proposés à la création d'un compte (chacun dans sa famille)."""
+    return [{"code": p.code, "libelle": p.libelle, "famille": p.famille, "systeme": p.systeme} for p in _profils(db)]
+
+
 class Accord(BaseModel):
     accorde: bool
 
