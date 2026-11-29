@@ -470,17 +470,53 @@ def verifier_insatisfaction(db: Session, e: Entree) -> SuiviClient | None:
     return s
 
 
-def axes(db: Session, f: Filtres) -> dict:
-    """Valeurs possibles de chaque axe d'analyse sur la période, pour remplir les filtres."""
-    lot = charger(db, Filtres(f.debut, f.fin, campagne_id=f.campagne_id, lancements_autorises=f.lancements_autorises,
-                              agents_autorises=f.agents_autorises))
-    valeurs: dict[str, set] = {a: set() for a in AXES_DONNEES}
-    lignes = set()
-    for e in lot.entrees:
-        lignes.add(e.ligne)
-        for a in AXES_DONNEES:
-            if (v := (e.donnees or {}).get(a)):
-                valeurs[a].add(v)
-    return {**{a: sorted(v)[:300] for a, v in valeurs.items()}, "ligne": sorted(lignes),
-            "lancements": [{"id": l.id, "libelle": f"#{l.id} {lot.campagnes[l.campagne_id].nom} du {l.date_reference:%d/%m}"}
-                           for l in sorted(lot.lancements.values(), key=lambda l: -l.id)]}
+AXES_FILTRES = ("campagne_id", "lancement_id", "ligne", *AXES_DONNEES, "agent_id")
+
+
+def _norm(v) -> str:
+    return str(v).strip().upper()
+
+
+def axes(db: Session, f: Filtres, agent_impose: bool = False) -> dict:
+    """Valeurs proposées dans chaque filtre, en cascade : la liste d'un axe est calculée sur les entrées terminées
+    qui respectent tous les AUTRES filtres choisis (ex. les conseillers des tickets du lancement choisi, les agents
+    qui ont réellement traité ces entrées). Une valeur choisie reste proposée, même si elle ne donne plus rien."""
+    base = Filtres(f.debut, f.fin, lancements_autorises=f.lancements_autorises, agents_autorises=f.agents_autorises,
+                   agent_id=f.agent_id if agent_impose else None)
+    lot = charger(db, base)
+    choix = {a: getattr(f, a) for a in AXES_FILTRES if getattr(f, a) not in (None, "") and not (a == "agent_id" and agent_impose)}
+
+    def valeurs(e: Entree) -> dict:
+        d = e.donnees or {}
+        return {"campagne_id": lot.lancements[e.lancement_id].campagne_id, "lancement_id": e.lancement_id, "ligne": e.ligne,
+                **{a: d.get(a) for a in AXES_DONNEES}, "agent_id": lot.agent_final.get(e.id)}
+
+    def egal(a, v, attendu) -> bool:
+        if v in (None, ""):
+            return False
+        return v == attendu if a in ("campagne_id", "lancement_id", "agent_id") else _norm(v) == _norm(attendu)
+
+    lignes = [valeurs(e) for e in lot.entrees]
+    comptes: dict[str, dict] = {a: defaultdict(int) for a in AXES_FILTRES}
+    for v in lignes:
+        for a in AXES_FILTRES:
+            # l'entrée compte pour l'axe a si elle respecte tous les autres filtres choisis
+            if all(egal(b, v[b], attendu) for b, attendu in choix.items() if b != a) and v[a] not in (None, ""):
+                comptes[a][v[a]] += 1
+    for a, attendu in choix.items():
+        if not any(egal(a, k, attendu) for k in comptes[a]):
+            comptes[a][attendu] += 0  # la valeur choisie reste dans la liste
+    res = {a: sorted(comptes[a], key=lambda x: str(x).upper())[:300] for a in AXES_DONNEES}
+    res["ligne"] = sorted(comptes["ligne"])
+    res["comptes"] = {a: {str(k): n for k, n in comptes[a].items()} for a in AXES_FILTRES}
+    campagnes = {c.id: c for c in db.scalars(select(Campagne).where(Campagne.id.in_(set(comptes["campagne_id"]) or {-1})))}
+    res["campagnes"] = [{"id": c.id, "nom": c.nom} for c in sorted(campagnes.values(), key=lambda c: c.id)]
+    lancs = {l.id: l for l in db.scalars(select(Lancement).where(Lancement.id.in_(set(comptes["lancement_id"]) or {-1})))}
+    noms_c = {c.id: c.nom for c in db.scalars(select(Campagne))}
+    res["lancements"] = [{"id": l.id, "libelle": f"#{l.id} {noms_c.get(l.campagne_id, '')} du {l.date_reference:%d/%m}"}
+                         for l in sorted(lancs.values(), key=lambda l: -l.id)]
+    if not agent_impose:
+        noms = dict(db.execute(select(Utilisateur.id, Utilisateur.nom).where(
+            Utilisateur.id.in_(set(comptes["agent_id"]) or {-1}))).all())
+        res["agents"] = [{"id": i, "nom": n} for i, n in sorted(noms.items(), key=lambda x: x[1])]
+    return res

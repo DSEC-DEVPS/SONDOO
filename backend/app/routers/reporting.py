@@ -50,17 +50,8 @@ def filtres(u: Utilisateur = Depends(lecteurs), db: Session = Depends(get_db), d
 
 @router.get("/axes")
 def axes(f: r.Filtres = Depends(filtres), db: Session = Depends(get_db), u: Utilisateur = Depends(lecteurs)):
-    res = r.axes(db, f)
-    res["campagnes"] = [{"id": c.id, "nom": c.nom} for c in db.scalars(select(Campagne).order_by(Campagne.id))
-                        if f.campagnes_autorisees is None or c.id in f.campagnes_autorisees]
-    if u.role != "agent":
-        stmt = select(Utilisateur).where(Utilisateur.role == "agent").order_by(Utilisateur.nom)
-        if f.agents_autorises is not None:
-            stmt = stmt.where(Utilisateur.id.in_(f.agents_autorises))
-        elif f.agents_du_site is not None:
-            stmt = stmt.where(Utilisateur.id.in_(f.agents_du_site or {-1}))
-        res["agents"] = [{"id": a.id, "nom": a.nom} for a in db.scalars(stmt)]
-    return res
+    """Listes des filtres en cascade, calculées sur les entrées du périmètre (voir services.reporting.axes)."""
+    return r.axes(db, f, agent_impose=u.role == "agent")
 
 
 @router.get("/synthese")

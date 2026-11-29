@@ -41,19 +41,19 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 
       <div class="card filtres">
         <div class="row">
-          <label class="field">Du <input type="date" [(ngModel)]="f.debut" /></label>
-          <label class="field">au <input type="date" [(ngModel)]="f.fin" /></label>
+          <label class="field">Du <input type="date" [(ngModel)]="f.debut" (change)="chargerAxes()" /></label>
+          <label class="field">au <input type="date" [(ngModel)]="f.fin" (change)="chargerAxes()" /></label>
           <label class="field">Campagne <select [(ngModel)]="f.campagne_id" (ngModelChange)="chargerAxes()"><option [ngValue]="null">Toutes</option>
-            @for (c of axes()?.campagnes ?? []; track c.id) { <option [ngValue]="c.id">{{ c.nom }}</option> }</select></label>
-          <label class="field">Lancement <select [(ngModel)]="f.lancement_id"><option [ngValue]="null">Tous</option>
-            @for (l of axes()?.lancements ?? []; track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</select></label>
+            @for (c of axes()?.campagnes ?? []; track c.id) { <option [ngValue]="c.id">{{ c.nom }}{{ compte('campagne_id', c.id) }}</option> }</select></label>
+          <label class="field">Lancement <select [(ngModel)]="f.lancement_id" (ngModelChange)="chargerAxes()"><option [ngValue]="null">Tous</option>
+            @for (l of axes()?.lancements ?? []; track l.id) { <option [ngValue]="l.id">{{ l.libelle }}{{ compte('lancement_id', l.id) }}</option> }</select></label>
           @if (axes()?.agents) {
-            <label class="field">Agent sondeur <select [(ngModel)]="f.agent_id"><option [ngValue]="null">Tous</option>
-              @for (a of axes()!.agents; track a.id) { <option [ngValue]="a.id">{{ a.nom }}</option> }</select></label>
+            <label class="field">Agent sondeur <select [(ngModel)]="f.agent_id" (ngModelChange)="chargerAxes()"><option [ngValue]="null">Tous</option>
+              @for (a of axes()!.agents; track a.id) { <option [ngValue]="a.id">{{ a.nom }}{{ compte('agent_id', a.id) }}</option> }</select></label>
           }
           @for (x of filtresTexte; track x[0]) {
-            <label class="field">{{ x[1] }} <select [(ngModel)]="f[x[0]]"><option [ngValue]="null">Tous</option>
-              @for (v of axes()?.[x[0]] ?? []; track v) { <option [ngValue]="v">{{ v }}</option> }</select></label>
+            <label class="field">{{ x[1] }} <select [(ngModel)]="f[x[0]]" (ngModelChange)="chargerAxes()"><option [ngValue]="null">Tous</option>
+              @for (v of axes()?.[x[0]] ?? []; track v) { <option [ngValue]="v">{{ v }}{{ compte(x[0], v) }}</option> }</select></label>
           }
           <button class="primary" style="align-self:flex-end" (click)="appliquer()">Appliquer</button>
           @if (nbFiltres()) { <button class="ghost" style="align-self:flex-end" (click)="effacer()">Effacer les filtres</button> }
@@ -314,8 +314,13 @@ export class Reporting {
   }
 
   chargerAxes() {
-    this.http.get<any>('/api/reporting/axes', { params: nettoyer({ debut: this.f.debut, fin: this.f.fin, campagne_id: this.f.campagne_id }) })
-      .subscribe((a) => this.axes.set(a));
+    // Listes en cascade : chaque liste ne propose que ce qui existe avec les autres filtres choisis
+    this.http.get<any>('/api/reporting/axes', { params: this.params() }).subscribe((a) => this.axes.set(a));
+  }
+  /** Nombre d'entrées terminées pour cette valeur, compte tenu des autres filtres. */
+  compte(axe: string, v: unknown) {
+    const n = this.axes()?.comptes?.[axe]?.[String(v)];
+    return n === undefined ? '' : ` (${n})`;
   }
   effacer() {
     for (const k of ['lancement_id', 'agent_id', ...FILTRES_TEXTE.map((x) => x[0])]) this.f[k] = null;
