@@ -7,12 +7,12 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..engine.questionnaire import TYPES
 from ..models import Echelle, ListeValeur, QuestionBibliotheque, Utilisateur
-from ..security import PILOTAGE, SUIVI, exiger
+from ..security import permission
 from ..services.audit import journaliser
 
 router = APIRouter(prefix="/api/referentiels", tags=["référentiels"])
-lecture = exiger(*SUIVI)
-ecriture = exiger(*PILOTAGE)
+lecture = permission("referentiels.consulter")
+ecriture = permission("referentiels.gerer")
 
 
 class ValeurEchelle(BaseModel):

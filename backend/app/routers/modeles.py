@@ -11,15 +11,16 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..engine import pipeline as pl
 from ..models import Campagne, ModeleCampagne, ModeleVersion, Utilisateur
-from ..security import SUIVI, exiger
+from ..security import permission
 from ..services import constitution as cons
 from ..services import modeles as mod
+from ..services import perimetre
 from ..services import sources
 from ..services.audit import journaliser
 
 router = APIRouter(prefix="/api/modeles", tags=["modèles de campagne"])
-gestion = exiger("responsable")
-lecture = exiger(*SUIVI)
+gestion = permission("modeles.gerer")
+lecture = permission("modeles.consulter")
 
 DEFINITION_VIDE = {
     "sources": [], "completude": {"mode": "chaque"}, "date_par_defaut": "veille", "jointure": None, "champs": {},
@@ -221,12 +222,13 @@ class ApercuIn(BaseModel):
 
 
 @router.post("/apercu")
-def apercu(data: ApercuIn, db: Session = Depends(get_db), _=Depends(lecture)):
+def apercu(data: ApercuIn, db: Session = Depends(get_db), u: Utilisateur = Depends(lecture)):
     """Fait tourner une version (brouillon compris) sur les données d'une campagne et d'une date, sans rien créer."""
     v = _version(db, data.version_id)
     c = db.get(Campagne, data.campagne_id)
     if c is None:
         raise HTTPException(404, "Campagne introuvable.")
+    perimetre.verifier_campagne(db, u, c)
     definition = v.definition
     erreurs = mod.verifier(db, definition)
     if erreurs:

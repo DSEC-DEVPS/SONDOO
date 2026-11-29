@@ -45,6 +45,10 @@ class Filtres:
     canal: str | None = None
     agent_id: int | None = None
     agents_autorises: set[int] | None = None  # superviseur : son équipe ; agent : lui-même (section 2)
+    # Site : lancements des campagnes du site et lancements qu'il traite ; None : tous (vision globale)
+    lancements_autorises: set[int] | None = None
+    campagnes_autorisees: set[int] | None = None
+    agents_du_site: set[int] | None = None
 
     def precedente(self) -> "Filtres":
         duree = (self.fin - self.debut).days + 1
@@ -75,6 +79,8 @@ def charger(db: Session, f: Filtres) -> Lot:
         stmt = stmt.where(Entree.lancement_id == f.lancement_id)
     if f.ligne:
         stmt = stmt.where(Entree.ligne == f.ligne)
+    if f.lancements_autorises is not None:
+        stmt = stmt.where(Entree.lancement_id.in_(f.lancements_autorises or {-1}))
     rows = db.execute(stmt).all()
     lancements = {l.id: l for _, l in rows}
     entrees = []
@@ -265,7 +271,8 @@ def _jours_ouvres(c: Campagne, debut: date, fin: date) -> int:
     return sum(1 for i in range((fin - debut).days + 1) if (debut + timedelta(days=i)).weekday() in jours)
 
 
-def copc(db: Session, mois: str, campagne_id: int | None = None, aujourdhui: date | None = None) -> list[dict]:
+def copc(db: Session, mois: str, campagne_id: int | None = None, aujourdhui: date | None = None,
+         campagnes: set[int] | None = None) -> list[dict]:
     """Atteinte de l'objectif mensuel par ligne (sondés du mois ÷ volume réel à sonder) et projection de fin de mois."""
     aujourdhui = aujourdhui or date.today()
     annee, m = map(int, mois.split("-"))
@@ -277,6 +284,8 @@ def copc(db: Session, mois: str, campagne_id: int | None = None, aujourdhui: dat
     stmt = select(Campagne).where(Campagne.actif.is_(True)).order_by(Campagne.id)
     if campagne_id:
         stmt = stmt.where(Campagne.id == campagne_id)
+    if campagnes is not None:
+        stmt = stmt.where(Campagne.id.in_(campagnes or {-1}))
     for c in db.scalars(stmt):
         ecoules = _jours_ouvres(c, debut, min(aujourdhui, fin)) if aujourdhui >= debut else 0
         total = _jours_ouvres(c, debut, fin)
@@ -324,7 +333,8 @@ def actualiser_mois(db: Session, mois: str) -> int:
     return len(groupes)
 
 
-def serie_mois(db: Session, debut: str, fin: str, campagne_id: int | None = None) -> list[dict]:
+def serie_mois(db: Session, debut: str, fin: str, campagne_id: int | None = None,
+               campagnes: set[int] | None = None) -> list[dict]:
     """F-01, mois par mois : lue dans les agrégats, donc disponible même après la libération de l'outil."""
     mois = []
     a, m = map(int, debut.split("-"))
@@ -337,6 +347,8 @@ def serie_mois(db: Session, debut: str, fin: str, campagne_id: int | None = None
         stmt = select(IndicateurMensuel).where(IndicateurMensuel.mois == x)
         if campagne_id:
             stmt = stmt.where(IndicateurMensuel.campagne_id == campagne_id)
+        if campagnes is not None:
+            stmt = stmt.where(IndicateurMensuel.campagne_id.in_(campagnes or {-1}))
         total: dict = defaultdict(int)
         for i in db.scalars(stmt):
             for k in ("finales", "contact", "sondees", "refus", "tentatives", "csat_favorables", "csat_reponses",
@@ -357,8 +369,15 @@ def productivite(db: Session, f: Filtres) -> list[dict]:
     for a in agents:
         if f.agent_id and a.id != f.agent_id or f.agents_autorises is not None and a.id not in f.agents_autorises:
             continue
-        tentatives = list(db.scalars(select(Tentative).where(Tentative.agent_id == a.id, Tentative.fin >= debut,
-                                                             Tentative.fin < fin, Tentative.issue.is_not(None))))
+        stmt_t = select(Tentative).where(Tentative.agent_id == a.id, Tentative.fin >= debut, Tentative.fin < fin,
+                                         Tentative.issue.is_not(None))
+        if f.lancements_autorises is not None:
+            # Site : ses agents, et ceux d'autres sites sur les lancements de ses campagnes
+            stmt_t = stmt_t.join(Entree, Entree.id == Tentative.entree_id).where(
+                Entree.lancement_id.in_(f.lancements_autorises or {-1}))
+        tentatives = list(db.scalars(stmt_t))
+        if f.agents_du_site is not None and a.id not in f.agents_du_site and not tentatives:
+            continue
         presence = 0.0
         for h in db.scalars(select(StatutAgentHisto).where(
                 StatutAgentHisto.utilisateur_id == a.id, StatutAgentHisto.statut.in_(("disponible", "en_appel")),
@@ -453,7 +472,8 @@ def verifier_insatisfaction(db: Session, e: Entree) -> SuiviClient | None:
 
 def axes(db: Session, f: Filtres) -> dict:
     """Valeurs possibles de chaque axe d'analyse sur la période, pour remplir les filtres."""
-    lot = charger(db, Filtres(f.debut, f.fin, campagne_id=f.campagne_id))
+    lot = charger(db, Filtres(f.debut, f.fin, campagne_id=f.campagne_id, lancements_autorises=f.lancements_autorises,
+                              agents_autorises=f.agents_autorises))
     valeurs: dict[str, set] = {a: set() for a in AXES_DONNEES}
     lignes = set()
     for e in lot.entrees:

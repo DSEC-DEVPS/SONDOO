@@ -5,15 +5,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
+from .droits import CODES, FAMILLES, LIBELLES_FAMILLES, defauts
 from .modeles_systeme import MODELES_SYSTEME, SOURCES_SYSTEME
 from .models import (
     CalculetteLigne,
     Campagne,
     CorrespondanceLigne,
     Equipe,
+    Lancement,
     ModeleCampagne,
     ModeleVersion,
+    ParametreGlobal,
     ParametreQuota,
+    Profil,
+    ProfilPermission,
+    Site,
     Questionnaire,
     QuestionnaireVersion,
     TypeSource,
@@ -127,6 +133,52 @@ def initialiser(db: Session) -> None:
     assurer_catalogue(db)
     completer(db, admin.id if admin else None)
     assurer_modeles(db, admin.id if admin else None)
+    assurer_droits(db)
+    assurer_sites(db)
+
+
+def assurer_droits(db: Session) -> None:
+    """Profils système et leurs permissions par défaut.
+
+    Une permission apparue avec une nouvelle version est donnée une fois aux profils système qui l'ont par défaut ;
+    ensuite, la matrice fait foi (un retrait fait dans l'écran n'est jamais annulé au démarrage).
+    """
+    existants = {p.code for p in db.scalars(select(Profil))}
+    for f in FAMILLES:
+        if f not in existants:
+            db.add(Profil(code=f, libelle=LIBELLES_FAMILLES[f], famille=f, systeme=True))
+    db.flush()
+    p = db.get(ParametreGlobal, "_permissions_connues")
+    connues = set(p.valeur) if p else set()
+    nouvelles = [c for c in CODES if c not in connues]
+    if nouvelles:
+        accordees = {(x.profil, x.permission) for x in db.scalars(select(ProfilPermission))}
+        for f in FAMILLES:
+            for c in nouvelles:
+                if c in defauts(f) and (f, c) not in accordees:
+                    db.add(ProfilPermission(profil=f, permission=c))
+        if p is None:
+            db.add(ParametreGlobal(cle="_permissions_connues", valeur=sorted(CODES)))
+        else:
+            p.valeur = sorted(set(p.valeur) | set(CODES))
+    for u in db.scalars(select(Utilisateur).where(Utilisateur.profil.is_(None))):
+        u.profil = u.role
+    db.commit()
+
+
+def assurer_sites(db: Session) -> None:
+    """Un site « Siège » à vision globale, exécutant par défaut, auquel tout ce qui n'a pas de site est rattaché."""
+    siege = db.scalar(select(Site).order_by(Site.id).limit(1))
+    if siege is None:
+        siege = Site(nom="Siège", vision_globale=True, executant_defaut=True)
+        db.add(siege)
+        db.flush()
+    for modele in (Utilisateur, Equipe, Campagne):
+        for x in db.scalars(select(modele).where(modele.site_id.is_(None))):
+            x.site_id = siege.id
+    for l in db.scalars(select(Lancement).where(Lancement.site_executant_id.is_(None))):
+        l.site_executant_id = siege.id
+    db.commit()
 
 
 def assurer_catalogue(db: Session) -> None:

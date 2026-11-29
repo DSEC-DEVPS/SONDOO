@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..engine.numeros import formater_paires
 from ..models import (
+    Site,
     ISSUES_SANS_CONTACT,
     STATUTS_FINAUX,
     Campagne,
@@ -20,19 +21,21 @@ from ..models import (
     Tentative,
     Utilisateur,
 )
-from ..security import PILOTAGE, SUIVI, VOIT_NUMEROS, exiger
+from ..security import a as a_droit, permission
 from ..services import constitution as cons
 from ..services import modeles as mod
+from ..services import perimetre
 from ..services import surveillance
 from ..services.audit import journaliser
 
 router = APIRouter(prefix="/api/lancements", tags=["lancements"])
-pilotage = exiger(*PILOTAGE)
+pilotage = permission("lancements.calculer")
+lecture = permission("lancements.consulter")
 
 
-def masquer(numero: str, u: Utilisateur) -> str:
-    """ENF-08 : numéro en clair pour les rôles qui en ont besoin, masqué pour les autres."""
-    if u.role in VOIT_NUMEROS:
+def masquer(db: Session, numero: str, u: Utilisateur) -> str:
+    """ENF-08 : numéro en clair pour les profils qui en ont besoin, masqué pour les autres."""
+    if a_droit(db, u, "reporting.voir_numeros"):
         return formater_paires(numero)
     return f"{numero[:2]} •• •• {numero[-2:]}"
 
@@ -44,20 +47,34 @@ def _l(db: Session, l: Lancement) -> dict:
             "date_reference": l.date_reference, "statut": l.statut, "graine": l.graine, "priorite": l.priorite,
             "en_pause": l.en_pause, "date_limite": l.date_limite, "cree_le": l.cree_le, "valide_le": l.valide_le,
             "entonnoir": l.entonnoir, "alertes": l.alertes, "blocages": l.blocages, "statuts": stats,
-            "entrees": sum(stats.values()), "sondees": stats.get("sondee", 0)}
+            "entrees": sum(stats.values()), "sondees": stats.get("sondee", 0),
+            "site_executant_id": l.site_executant_id, "site_executant": _nom_site(db, l.site_executant_id),
+            "site_gestionnaire": _nom_site(db, l.campagne.site_id), "equipes": l.equipes or []}
 
 
-def _lancement(db: Session, lid: int) -> Lancement:
+def _nom_site(db: Session, sid: int | None) -> str | None:
+    s = db.get(Site, sid) if sid else None
+    return s.nom if s else None
+
+
+def _lancement(db: Session, lid: int, u: Utilisateur | None = None, gestion: bool = False,
+               execution: bool = False) -> Lancement:
+    """Lancement du périmètre : visible, géré (site de la campagne) ou traité (site exécutant) par l'utilisateur."""
     l = db.get(Lancement, lid)
     if l is None:
         raise HTTPException(404, "Lancement introuvable.")
+    if u is not None:
+        perimetre.verifier_lancement(db, u, l, gestion=gestion, execution=execution)
     return l
 
 
 @router.get("")
 def lister(campagne_id: int | None = None, statut: str | None = None, db: Session = Depends(get_db),
-           _=Depends(exiger(*SUIVI))):
+           u: Utilisateur = Depends(lecture)):
     stmt = select(Lancement).order_by(Lancement.id.desc()).limit(100)
+    visibles = perimetre.lancements_visibles(db, u)
+    if visibles is not None:
+        stmt = stmt.where(Lancement.id.in_(visibles or {-1}))
     if campagne_id:
         stmt = stmt.where(Lancement.campagne_id == campagne_id)
     if statut:
@@ -78,6 +95,7 @@ def creer(data: LancementIn, db: Session = Depends(get_db), u: Utilisateur = Dep
     c = db.get(Campagne, data.campagne_id)
     if c is None:
         raise HTTPException(404, "Campagne introuvable.")
+    perimetre.verifier_campagne(db, u, c, gestion=True)
     definition = mod.definition_ou_none(db, c)
     if definition is None:
         raise HTTPException(409, f"La campagne {c.nom} n'a pas de modèle publié.")
@@ -93,11 +111,12 @@ def creer(data: LancementIn, db: Session = Depends(get_db), u: Utilisateur = Dep
 
 
 @router.get("/{lid}")
-def detail(lid: int, db: Session = Depends(get_db), _=Depends(exiger(*SUIVI))):
-    l = _lancement(db, lid)
+def detail(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(lecture)):
+    l = _lancement(db, lid, u)
     return {**_l(db, l), "grille": cons.grille(db, l), "erreurs_grille": cons.erreurs_grille(db, l) if l.statut == "calcule" else [],
             "capacite": cons.capacite(db, l), "instantane": l.instantane,
-            "capacites": mod.capacites(cons.definition_lancement(db, l))}
+            "capacites": mod.capacites(cons.definition_lancement(db, l)),
+            "gere": perimetre.gere_lancement(db, u, l), "execute": perimetre.execute_lancement(db, u, l)}
 
 
 class Ajustement(BaseModel):
@@ -107,7 +126,7 @@ class Ajustement(BaseModel):
 
 @router.put("/{lid}/quotas/{qid}")
 def ajuster(lid: int, qid: int, data: Ajustement, db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
-    l = _lancement(db, lid)
+    l = _lancement(db, lid, u, gestion=True)
     try:
         erreurs = cons.ajuster(db, l, qid, data.quota_final, u.id, data.commentaire)
     except cons.ErreurLancement as e:
@@ -116,8 +135,8 @@ def ajuster(lid: int, qid: int, data: Ajustement, db: Session = Depends(get_db),
 
 
 @router.post("/{lid}/valider")
-def valider(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
-    l = _lancement(db, lid)
+def valider(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("lancements.valider"))):
+    l = _lancement(db, lid, u, gestion=True)
     try:
         r = cons.valider(db, l, u.id)
     except cons.ErreurLancement as e:
@@ -127,9 +146,9 @@ def valider(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(pi
 
 
 @router.post("/{lid}/rejouer")
-def rejouer(lid: int, db: Session = Depends(get_db), _=Depends(exiger("admin", "gestionnaire", "responsable"))):
+def rejouer(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("lancements.rejouer"))):
     try:
-        return cons.rejouer(db, _lancement(db, lid))
+        return cons.rejouer(db, _lancement(db, lid, u, gestion=True))
     except cons.ErreurLancement as e:
         raise HTTPException(409, str(e))
 
@@ -139,8 +158,8 @@ class Motif(BaseModel):
 
 
 @router.post("/{lid}/annuler")
-def annuler(lid: int, data: Motif, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger("responsable"))):
-    l = _lancement(db, lid)
+def annuler(lid: int, data: Motif, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("lancements.annuler"))):
+    l = _lancement(db, lid, u, gestion=True)
     try:
         return cons.annuler(db, l, u.id, data.motif)
     except cons.ErreurLancement as e:
@@ -154,9 +173,9 @@ class Pilotage(BaseModel):
 
 @router.patch("/{lid}")
 def piloter(lid: int, data: Pilotage, db: Session = Depends(get_db),
-            u: Utilisateur = Depends(exiger("superviseur", "gestionnaire", "responsable"))):
-    """C-05 : mettre en pause, changer la priorité d'un lancement."""
-    l = _lancement(db, lid)
+            u: Utilisateur = Depends(permission("lancements.piloter"))):
+    """C-05 : mettre en pause, changer la priorité d'un lancement (site gestionnaire ou site qui le traite)."""
+    l = _lancement(db, lid, u, execution=True)
     avant = {"en_pause": l.en_pause, "priorite": l.priorite}
     if data.en_pause is not None:
         l.en_pause = data.en_pause
@@ -169,9 +188,9 @@ def piloter(lid: int, data: Pilotage, db: Session = Depends(get_db),
 
 
 @router.get("/{lid}/avancement")
-def avancement(lid: int, db: Session = Depends(get_db), _=Depends(exiger(*SUIVI))):
+def avancement(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(lecture)):
     """Vue lancement (10.1) : avancement par ligne de quota, joignabilité, projection."""
-    l = _lancement(db, lid)
+    l = _lancement(db, lid, u)
     lignes = []
     par_ligne = db.execute(select(Entree.quota_id, Entree.statut, func.count()).where(Entree.lancement_id == lid)
                            .group_by(Entree.quota_id, Entree.statut)).all()
@@ -207,23 +226,25 @@ def avancement(lid: int, db: Session = Depends(get_db), _=Depends(exiger(*SUIVI)
 
 
 @router.get("/{lid}/entrees")
-def entrees(lid: int, statut: str | None = None, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger(*SUIVI))):
+def entrees(lid: int, statut: str | None = None, db: Session = Depends(get_db), u: Utilisateur = Depends(lecture)):
+    _lancement(db, lid, u)
     stmt = select(Entree, Utilisateur.nom).outerjoin(Utilisateur, Utilisateur.id == Entree.reservee_par) \
         .where(Entree.lancement_id == lid).order_by(Entree.id).limit(1000)
     if statut:
         stmt = stmt.where(Entree.statut.in_(statut.split(",")))
-    return [{"id": e.id, "ligne": e.ligne, "numero": masquer(e.numero, u), "statut": e.statut,
+    return [{"id": e.id, "ligne": e.ligne, "numero": masquer(db, e.numero, u), "statut": e.statut,
              "nb_tentatives": e.nb_tentatives, "prochaine_tentative_a": e.prochaine_tentative_a,
              "rappel_a": e.rappel_a, "reservee_par": nom, "attribuee_a": e.attribuee_a, "donnees": e.donnees}
             for e, nom in db.execute(stmt)]
 
 
 @router.get("/entrees/{eid}")
-def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger(*SUIVI))):
+def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(lecture)):
     e = db.get(Entree, eid)
     if e is None:
         raise HTTPException(404, "Entrée introuvable.")
-    if u.role in VOIT_NUMEROS:
+    _lancement(db, e.lancement_id, u)
+    if a_droit(db, u, "reporting.voir_numeros"):
         journaliser(db, u.id, "numero.consultation", f"entree:{e.id}")
         db.commit()
     tentatives = db.execute(select(Tentative, Utilisateur.nom).join(Utilisateur, Utilisateur.id == Tentative.agent_id)
@@ -231,7 +252,7 @@ def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depen
     version = db.get(QuestionnaireVersion, e.questionnaire_version_id) if e.questionnaire_version_id else None
     controles = [{"id": c.id, "type": c.type, "statut": c.statut, "raison": c.raison, "commentaire": c.commentaire}
                  for c in db.scalars(select(Controle).where(Controle.entree_id == eid))]
-    return {"id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne, "numero": masquer(e.numero, u), "statut": e.statut,
+    return {"id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne, "numero": masquer(db, e.numero, u), "statut": e.statut,
             "donnees": e.donnees, "contexte": e.contexte, "attribuee_a": e.attribuee_a, "nb_tentatives": e.nb_tentatives,
             "rappel_a": e.rappel_a, "questionnaire": version.definition if version else None, "controles": controles,
             "tentatives": [{"agent": nom, "debut": t.debut, "fin": t.fin, "issue": t.issue, "note": t.note,
@@ -239,3 +260,25 @@ def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depen
             "reponses": [{"question": r.question, "valeur": r.valeur, "commentaire": r.commentaire, "precision": r.precision,
                           "ancienne_valeur": r.ancienne_valeur, "motif_correction": r.motif_correction}
                          for r in db.scalars(select(Reponse).where(Reponse.entree_id == eid))]}
+
+
+# --- Assignation : site et équipes qui traitent le lancement ----------------------------------
+
+
+@router.get("/{lid}/assignation")
+def lire_assignation(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(lecture)):
+    l = _lancement(db, lid, u)
+    return {"site_executant_id": l.site_executant_id, "equipes": l.equipes or [], **perimetre.options_assignation(db, u, l)}
+
+
+class Assignation(BaseModel):
+    site_id: int | None = None
+    equipes: list[int] = []
+
+
+@router.put("/{lid}/assignation")
+def assigner(lid: int, data: Assignation, db: Session = Depends(get_db),
+             u: Utilisateur = Depends(permission("lancements.assigner"))):
+    l = _lancement(db, lid, u, execution=True)
+    r = perimetre.assigner(db, u, l, data.site_id, data.equipes)
+    return {**r, "lancement": _l(db, l)}

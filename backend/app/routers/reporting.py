@@ -10,14 +10,19 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Campagne, Entree, Fichier, Lancement, SuiviClient, Utilisateur
-from ..security import exiger
-from ..services import conservation, fichiers
+from ..security import a as a_droit, permission
+from ..services import conservation, fichiers, perimetre
 from ..services import reporting as r
 from ..services.audit import journaliser
 
 router = APIRouter(prefix="/api/reporting", tags=["reporting"])
-lecteurs = exiger("admin", "gestionnaire", "responsable", "superviseur", "agent", "lecteur")
-pilotage = exiger("gestionnaire", "responsable")
+lecteurs = permission("reporting.consulter")
+pilotage = permission("reporting.clients")
+
+
+def _anonyme(db: Session, u: Utilisateur) -> bool:
+    """Numéros retirés des verbatims pour qui ne les voit pas ; l'agent garde ceux de ses propres sondages."""
+    return u.role != "agent" and not a_droit(db, u, "reporting.voir_numeros")
 
 
 def filtres(u: Utilisateur = Depends(lecteurs), db: Session = Depends(get_db), debut: date | None = None,
@@ -36,17 +41,24 @@ def filtres(u: Utilisateur = Depends(lecteurs), db: Session = Depends(get_db), d
     elif u.role == "superviseur":
         f.agents_autorises = set(db.scalars(select(Utilisateur.id).where(
             Utilisateur.role == "agent", Utilisateur.equipe_id == u.equipe_id)))
+    # Périmètre du site (section 2) : ses campagnes et les lancements qu'il traite
+    f.lancements_autorises = perimetre.lancements_visibles(db, u)
+    f.campagnes_autorisees = perimetre.campagnes_visibles(db, u)
+    f.agents_du_site = perimetre.agents_du_site(db, u) if u.role not in ("agent", "superviseur") else None
     return f
 
 
 @router.get("/axes")
 def axes(f: r.Filtres = Depends(filtres), db: Session = Depends(get_db), u: Utilisateur = Depends(lecteurs)):
     res = r.axes(db, f)
-    res["campagnes"] = [{"id": c.id, "nom": c.nom} for c in db.scalars(select(Campagne).order_by(Campagne.id))]
-    if u.role in ("admin", "gestionnaire", "responsable", "superviseur", "lecteur"):
+    res["campagnes"] = [{"id": c.id, "nom": c.nom} for c in db.scalars(select(Campagne).order_by(Campagne.id))
+                        if f.campagnes_autorisees is None or c.id in f.campagnes_autorisees]
+    if u.role != "agent":
         stmt = select(Utilisateur).where(Utilisateur.role == "agent").order_by(Utilisateur.nom)
         if f.agents_autorises is not None:
             stmt = stmt.where(Utilisateur.id.in_(f.agents_autorises))
+        elif f.agents_du_site is not None:
+            stmt = stmt.where(Utilisateur.id.in_(f.agents_du_site or {-1}))
         res["agents"] = [{"id": a.id, "nom": a.nom} for a in db.scalars(stmt)]
     return res
 
@@ -61,7 +73,7 @@ def serie(pas: str = "jour", f: r.Filtres = Depends(filtres), db: Session = Depe
     if pas == "mois":
         if f.agent_id or f.agents_autorises is not None or any(getattr(f, a) for a in (*r.AXES_DONNEES, "ligne", "lancement_id")):
             raise HTTPException(400, "La série mensuelle ne se filtre que par campagne (elle repose sur les agrégats mensuels).")
-        return r.serie_mois(db, f"{f.debut:%Y-%m}", f"{f.fin:%Y-%m}", f.campagne_id)
+        return r.serie_mois(db, f"{f.debut:%Y-%m}", f"{f.fin:%Y-%m}", f.campagne_id, f.campagnes_autorisees)
     if (f.fin - f.debut).days > 366:
         raise HTTPException(400, "Une série jour par jour porte sur un an au plus.")
     return r.serie_jours(db, f)
@@ -87,8 +99,9 @@ def _mois(mois: str | None) -> str:
 
 
 @router.get("/copc")
-def copc(mois: str | None = None, campagne_id: int | None = None, db: Session = Depends(get_db), _=Depends(lecteurs)):
-    return r.copc(db, _mois(mois), campagne_id)
+def copc(mois: str | None = None, campagne_id: int | None = None, db: Session = Depends(get_db),
+         u: Utilisateur = Depends(lecteurs)):
+    return r.copc(db, _mois(mois), campagne_id, campagnes=perimetre.campagnes_visibles(db, u))
 
 
 @router.get("/productivite")
@@ -99,7 +112,7 @@ def productivite(f: r.Filtres = Depends(filtres), db: Session = Depends(get_db))
 @router.get("/verbatims")
 def verbatims(recherche: str | None = None, note: str | None = None, f: r.Filtres = Depends(filtres),
               db: Session = Depends(get_db), u: Utilisateur = Depends(lecteurs)):
-    return r.verbatims(db, f, recherche, note, anonyme=u.role == "lecteur")
+    return r.verbatims(db, f, recherche, note, anonyme=_anonyme(db, u))
 
 
 # --- Export de n'importe quel tableau (F-04) -------------------------------------------
@@ -118,7 +131,7 @@ def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | 
         cle = "mois" if pas == "mois" else "jour"
         entetes, lignes = fichiers.tableau_indicateurs("Mois" if pas == "mois" else "Jour", cle, data)
     elif vue == "copc":
-        data = r.copc(db, _mois(mois), f.campagne_id)
+        data = r.copc(db, _mois(mois), f.campagne_id, campagnes=f.campagnes_autorisees)
         entetes = ["Campagne", "Ligne", "Objectif mensuel", "Sondés du mois", "Atteinte (%)", "Projection fin de mois", "Atteinte projetée (%)"]
         lignes = [[x["campagne"], x["ligne"], x["objectif"], x["sondes"], fichiers.pourcent(x["atteinte"]), x["projection"],
                    fichiers.pourcent(x["atteinte_projetee"])] for x in data]
@@ -127,7 +140,7 @@ def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | 
         entetes = ["Agent", "Tentatives", "Sondés", "Heures de présence", "Sondés par heure", "Durée moyenne déclarée (s)", "Issues signalées"]
         lignes = [[p["agent"], p["tentatives"], p["sondes"], p["heures_presence"], p["sondes_par_heure"], p["duree_moyenne_s"], p["signalees"]] for p in data]
     elif vue == "verbatims":
-        data = r.verbatims(db, f, recherche, note, anonyme=u.role == "lecteur", limite=100_000)
+        data = r.verbatims(db, f, recherche, note, anonyme=_anonyme(db, u), limite=100_000)
         entetes = ["Date", "Campagne", "Ligne", "Question", "Verbatim", "Satisfaction", "Agent"]
         lignes = [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["note"], v["agent"]] for v in data]
     else:
@@ -149,9 +162,12 @@ def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | 
 
 
 @router.get("/clients")
-def clients(statut: str = "ouvert", db: Session = Depends(get_db), _=Depends(pilotage)):
+def clients(statut: str = "ouvert", db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
     stmt = (select(SuiviClient, Entree, Lancement).join(Entree, Entree.id == SuiviClient.entree_id)
             .join(Lancement, Lancement.id == Entree.lancement_id).order_by(SuiviClient.id.desc()).limit(500))
+    visibles = perimetre.lancements_visibles(db, u)
+    if visibles is not None:
+        stmt = stmt.where(Lancement.id.in_(visibles or {-1}))
     if statut != "tous":
         stmt = stmt.where(SuiviClient.statut == statut)
     noms = {c.id: c.nom for c in db.scalars(select(Campagne))}
@@ -186,7 +202,7 @@ def _f(x: Fichier) -> dict:
 
 
 @router.get("/rapports")
-def rapports(db: Session = Depends(get_db), _=Depends(exiger("admin", "gestionnaire", "responsable", "lecteur"))):
+def rapports(db: Session = Depends(get_db), _=Depends(permission("reporting.rapports"))):
     return [_f(x) for x in db.scalars(select(Fichier).where(Fichier.type == "rapport_mensuel").order_by(Fichier.id.desc()))]
 
 
@@ -195,7 +211,7 @@ class Mois(BaseModel):
 
 
 @router.post("/rapports")
-def generer_rapport(data: Mois, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger("gestionnaire", "responsable"))):
+def generer_rapport(data: Mois, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("reporting.rapports_generer"))):
     return _f(fichiers.rapport_mensuel(db, _mois(data.mois), u.id))
 
 
@@ -204,8 +220,8 @@ def telecharger(fid: int, db: Session = Depends(get_db), u: Utilisateur = Depend
     x = db.get(Fichier, fid)
     if x is None:
         raise HTTPException(404, "Fichier introuvable.")
-    autorises = {"archive": ("admin", "responsable"), "rapport_mensuel": ("admin", "gestionnaire", "responsable", "lecteur")}
-    if u.role not in autorises.get(x.type, ()):
+    requise = {"archive": "conservation.exporter", "rapport_mensuel": "reporting.rapports"}.get(x.type)
+    if requise is None or not a_droit(db, u, requise):
         raise HTTPException(403, "Accès refusé.")
     if not x.chemin or not Path(x.chemin).exists():
         raise HTTPException(410, "Ce fichier n'est plus disponible (délai de conservation dépassé).")
@@ -217,11 +233,19 @@ def telecharger(fid: int, db: Session = Depends(get_db), u: Utilisateur = Depend
 # --- Conservation des données (3.3) ------------------------------------------------------
 
 conservation_router = APIRouter(prefix="/api/conservation", tags=["conservation"])
-gardiens = exiger("admin", "responsable")
+gardiens = permission("conservation.exporter")
+
+
+def _verifier_campagnes(db: Session, u: Utilisateur, campagnes: list[int]) -> None:
+    gerees = perimetre.campagnes_gerees(db, u)
+    if gerees is not None and not set(campagnes) <= gerees:
+        raise HTTPException(403, "Vous n'exportez que les campagnes gérées par votre site.")
 
 
 @conservation_router.get("/apercu")
-def apercu(debut: date, fin: date, campagnes: list[int] = Query(...), db: Session = Depends(get_db), _=Depends(gardiens)):
+def apercu(debut: date, fin: date, campagnes: list[int] = Query(...), db: Session = Depends(get_db),
+           u: Utilisateur = Depends(gardiens)):
+    _verifier_campagnes(db, u, campagnes)
     return conservation.apercu(db, campagnes, debut, fin)
 
 
@@ -234,6 +258,12 @@ class ExportIn(BaseModel):
 
 @conservation_router.post("/exporter")
 def lancer_export(data: ExportIn, db: Session = Depends(get_db), u: Utilisateur = Depends(gardiens)):
+    if data.mode == "exporter_liberer" and not a_droit(db, u, "conservation.liberer"):
+        raise HTTPException(403, "Libérer l'outil (supprimer les données exportées) n'est pas autorisé pour votre profil.")
+    if data.mode == "exporter_liberer" and not perimetre.vision_globale(db, u):
+        # La suppression touche des données partagées entre sites (sources, DEJA SONDE) : réservée à la vision globale
+        raise HTTPException(403, "Seul un site à vision globale libère l'outil.")
+    _verifier_campagnes(db, u, data.campagnes)
     try:
         return _f(conservation.exporter(db, data.campagnes, data.debut, data.fin, data.mode, u.id))
     except conservation.ErreurConservation as e:

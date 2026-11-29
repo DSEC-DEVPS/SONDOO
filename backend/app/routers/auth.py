@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import JetonRafraichissement, Utilisateur
-from ..security import creer_rafraichissement, hacher, jeton_acces, revoquer_tout, utilisateur_courant, verifier
+from ..models import JetonRafraichissement, Profil, Site, Utilisateur
+from ..security import creer_rafraichissement, hacher, jeton_acces, permissions_effectives, revoquer_tout, utilisateur_courant, verifier
 from ..services.audit import journaliser, parametre
 
 router = APIRouter(prefix="/api/auth", tags=["authentification"])
@@ -25,9 +25,17 @@ class ChangementMdp(BaseModel):
     nouveau: str
 
 
-def profil(u: Utilisateur) -> dict:
-    return {"id": u.id, "login": u.login, "nom": u.nom, "role": u.role, "matricule": u.matricule,
-            "equipe_id": u.equipe_id, "doit_changer_mdp": u.doit_changer_mdp, "statut_agent": u.statut_agent}
+def profil(u: Utilisateur, db: Session | None = None) -> dict:
+    d = {"id": u.id, "login": u.login, "nom": u.nom, "role": u.role, "matricule": u.matricule,
+         "equipe_id": u.equipe_id, "doit_changer_mdp": u.doit_changer_mdp, "statut_agent": u.statut_agent}
+    if db is not None:
+        site = db.get(Site, u.site_id) if u.site_id else None
+        p = db.get(Profil, u.profil or u.role)
+        d.update({"profil": u.profil or u.role, "profil_libelle": p.libelle if p else u.role,
+                  "permissions": sorted(permissions_effectives(db, u)),
+                  "site": {"id": site.id, "nom": site.nom, "vision_globale": site.vision_globale} if site else None,
+                  "vision_globale": u.role == "admin" or bool(site and site.vision_globale)})
+    return d
 
 
 def _reponse_jetons(db: Session, u: Utilisateur, response: Response) -> dict:
@@ -36,7 +44,7 @@ def _reponse_jetons(db: Session, u: Utilisateur, response: Response) -> dict:
     db.commit()
     response.set_cookie(COOKIE, jti, httponly=True, secure=s.cookie_secure, samesite="strict",
                         max_age=s.refresh_hours * 3600, path="/api/auth")
-    return {"jeton": jeton_acces(u), "expire_dans": s.access_minutes * 60, "utilisateur": profil(u),
+    return {"jeton": jeton_acces(u), "expire_dans": s.access_minutes * 60, "utilisateur": profil(u, db),
             "inactivite_minutes": parametre(db, "securite")["inactivite_minutes"]}
 
 
@@ -97,8 +105,8 @@ def deconnexion(response: Response, sondoo_refresh: str | None = Cookie(None), d
 
 
 @router.get("/moi")
-def moi(u: Utilisateur = Depends(utilisateur_courant)):
-    return profil(u)
+def moi(db: Session = Depends(get_db), u: Utilisateur = Depends(utilisateur_courant)):
+    return profil(u, db)
 
 
 @router.post("/mot-de-passe")

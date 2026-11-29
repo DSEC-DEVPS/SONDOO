@@ -20,19 +20,37 @@ from ..models import (
     Tentative,
     Utilisateur,
 )
-from ..security import exiger
-from ..services import surveillance
+from ..security import permission
+from ..services import perimetre, surveillance
 from ..services.audit import journaliser, parametre
 
 router = APIRouter(prefix="/api/supervision", tags=["supervision"])
-superviseur = exiger("superviseur", "gestionnaire", "responsable", "admin")
+superviseur = permission("supervision.suivre")
 
 
 def _agents(db: Session, u: Utilisateur):
+    """Agents encadrés : l'équipe du superviseur, les agents du site, ou tous pour un site à vision globale."""
     stmt = select(Utilisateur).where(Utilisateur.role == "agent", Utilisateur.actif.is_(True))
-    if u.role == "superviseur":
-        stmt = stmt.where(Utilisateur.equipe_id == u.equipe_id)
+    ids = perimetre.agents_du_site(db, u)
+    if ids is not None:
+        stmt = stmt.where(Utilisateur.id.in_(ids or {-1}))
     return list(db.scalars(stmt.order_by(Utilisateur.nom)))
+
+
+def _lancements_traites(db: Session, u: Utilisateur) -> set[int] | None:
+    """Lancements traités par le site de l'utilisateur (ses agents) ; None : tous (vision globale)."""
+    if perimetre.vision_globale(db, u):
+        return None
+    return set(db.scalars(select(Lancement.id).where(Lancement.site_executant_id == u.site_id)))
+
+
+def _verifier_traite(db: Session, u: Utilisateur, lid: int) -> Lancement:
+    l = db.get(Lancement, lid)
+    if l is None:
+        raise HTTPException(404, "Lancement introuvable.")
+    if not perimetre.execute_lancement(db, u, l):
+        raise HTTPException(403, "Ce lancement est traité par un autre site : c'est ce site qui gère ses agents.")
+    return l
 
 
 @router.get("/equipe")
@@ -59,8 +77,11 @@ def equipe(db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur))
             stats[a]["duree_sonde"] = sum(d) / len(d)
     en_cours = {e.reservee_par: e for e in db.scalars(select(Entree).where(Entree.reservee_par.in_(ids)))} if ids else {}
     now = datetime.now()
-    rappels = list(db.scalars(select(Entree).where(Entree.statut == "a_rappeler", Entree.rappel_a <= now + timedelta(hours=1))
-                              .order_by(Entree.rappel_a).limit(100)))
+    stmt_rappels = select(Entree).where(Entree.statut == "a_rappeler", Entree.rappel_a <= now + timedelta(hours=1))
+    traites = _lancements_traites(db, u)
+    if traites is not None:
+        stmt_rappels = stmt_rappels.where(Entree.lancement_id.in_(traites or {-1}))
+    rappels = list(db.scalars(stmt_rappels.order_by(Entree.rappel_a).limit(100)))
     noms = {a.id: a.nom for a in agents}
     temps = surveillance.temps_par_statut(db, ids, date.today(), now)
     for a in agents:
@@ -88,13 +109,16 @@ class Affectation(BaseModel):
 
 @router.post("/entrees/{eid}/affecter")
 def affecter(eid: int, data: Affectation, db: Session = Depends(get_db),
-             u: Utilisateur = Depends(exiger("superviseur"))):
+             u: Utilisateur = Depends(permission("supervision.affecter"))):
     """Affectation manuelle (7.1) : l'entrée n'est plus servie qu'à cet agent."""
     e = db.get(Entree, eid)
     if e is None or e.statut in STATUTS_FINAUX:
         raise HTTPException(409, "Entrée introuvable ou déjà terminée.")
+    l = _verifier_traite(db, u, e.lancement_id)
     if data.agent_id and data.agent_id not in {a.id for a in _agents(db, u)}:
         raise HTTPException(403, "Cet agent n'est pas dans votre équipe.")
+    if data.agent_id and not perimetre.agent_peut_traiter(l, db.get(Utilisateur, data.agent_id)):
+        raise HTTPException(409, "Cet agent ne fait pas partie des équipes qui traitent ce lancement.")
     avant = e.attribuee_a
     e.attribuee_a = data.agent_id
     if e.rappel_agent_id and data.agent_id:
@@ -110,7 +134,7 @@ class Reaffectation(BaseModel):
 
 @router.post("/agents/{aid}/reaffecter")
 def reaffecter(aid: int, data: Reaffectation, db: Session = Depends(get_db),
-               u: Utilisateur = Depends(exiger("superviseur"))):
+               u: Utilisateur = Depends(permission("supervision.affecter"))):
     """C-05 : réaffecte les entrées et rappels d'un agent absent."""
     equipe = {a.id for a in _agents(db, u)}
     if aid not in equipe or (data.vers_agent_id and data.vers_agent_id not in equipe):
@@ -132,10 +156,16 @@ def reaffecter(aid: int, data: Reaffectation, db: Session = Depends(get_db),
 
 
 @router.get("/lancements-ouverts")
-def lancements_ouverts(db: Session = Depends(get_db), _=Depends(superviseur)):
+def lancements_ouverts(db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+    """Lancements ouverts du périmètre ; « traite » : ceux dont le site de l'utilisateur gère les agents."""
+    visibles = perimetre.lancements_visibles(db, u)
+    stmt = select(Lancement).where(Lancement.statut == "valide").order_by(Lancement.date_limite)
+    if visibles is not None:
+        stmt = stmt.where(Lancement.id.in_(visibles or {-1}))
     return [{"id": l.id, "campagne": l.campagne.nom, "date_reference": l.date_reference, "priorite": l.priorite,
-             "en_pause": l.en_pause, "date_limite": l.date_limite}
-            for l in db.scalars(select(Lancement).where(Lancement.statut == "valide").order_by(Lancement.date_limite))]
+             "en_pause": l.en_pause, "date_limite": l.date_limite, "traite": perimetre.execute_lancement(db, u, l),
+             "site_executant_id": l.site_executant_id, "equipes": l.equipes or []}
+            for l in db.scalars(stmt)]
 
 
 # --- Alertes (10.3) ------------------------------------------------------------------
@@ -164,7 +194,8 @@ RESULTATS = {"relecture": ("conforme", "a_verifier", "corrige"), "contre_appel":
 
 
 def _equipe_ids(db: Session, u: Utilisateur) -> set[int] | None:
-    return {a.id for a in _agents(db, u)} if u.role == "superviseur" else None
+    """Agents dont l'utilisateur contrôle le travail : son équipe, son site, ou tous (vision globale)."""
+    return perimetre.agents_du_site(db, u)
 
 
 def _dernier_agent(db: Session, eid: int) -> int | None:
@@ -201,7 +232,7 @@ class ResultatControle(BaseModel):
 
 @router.post("/controles/{cid}")
 def noter_controle(cid: int, data: ResultatControle, db: Session = Depends(get_db),
-                   u: Utilisateur = Depends(exiger("superviseur", "responsable", "gestionnaire"))):
+                   u: Utilisateur = Depends(permission("supervision.noter"))):
     c = db.get(Controle, cid)
     if c is None:
         raise HTTPException(404, "Contrôle introuvable.")
@@ -226,9 +257,10 @@ class DemandeContreAppels(BaseModel):
 
 
 @router.post("/contre-appels")
-def contre_appels(data: DemandeContreAppels, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger("superviseur"))):
+def contre_appels(data: DemandeContreAppels, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("supervision.controler"))):
     if not 1 <= data.nombre <= 200:
         raise HTTPException(400, "Entre 1 et 200 contre-appels à la fois.")
+    _verifier_traite(db, u, data.lancement_id)
     n = surveillance.tirer_contre_appels(db, data.lancement_id, data.nombre)
     journaliser(db, u.id, "controle.tirage_contre_appels", f"lancement:{data.lancement_id}", apres={"tires": n})
     db.commit()
@@ -236,7 +268,7 @@ def contre_appels(data: DemandeContreAppels, db: Session = Depends(get_db), u: U
 
 
 @router.post("/entrees/{eid}/relire")
-def demander_relecture(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger("superviseur"))):
+def demander_relecture(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("supervision.controler"))):
     e = db.get(Entree, eid)
     if e is None or e.statut != "sondee":
         raise HTTPException(409, "Seule une entrée sondée se relit.")
@@ -255,7 +287,7 @@ class Correction(BaseModel):
 
 @router.put("/entrees/{eid}/reponses/{question}")
 def corriger(eid: int, question: str, data: Correction, db: Session = Depends(get_db),
-             u: Utilisateur = Depends(exiger("superviseur"))):
+             u: Utilisateur = Depends(permission("supervision.corriger"))):
     """10.4 : correction d'une réponse avec motif obligatoire ; l'ancienne valeur reste visible."""
     if not data.motif.strip():
         raise HTTPException(400, "Le motif de la correction est obligatoire.")
@@ -263,7 +295,8 @@ def corriger(eid: int, question: str, data: Correction, db: Session = Depends(ge
     if e is None:
         raise HTTPException(404, "Entrée introuvable.")
     agent = _dernier_agent(db, eid)
-    if u.role == "superviseur" and agent not in {a.id for a in _agents(db, u)}:
+    equipe = _equipe_ids(db, u)
+    if equipe is not None and agent not in equipe:
         raise HTTPException(403, "Cette entrée a été traitée par un agent d'une autre équipe.")
     r = db.scalar(select(Reponse).where(Reponse.entree_id == eid, Reponse.question == question))
     if r is None:
@@ -308,7 +341,7 @@ class Traitement(BaseModel):
 
 
 @router.post("/signalements/{sid}/traiter")
-def traiter(sid: int, data: Traitement, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger("superviseur"))):
+def traiter(sid: int, data: Traitement, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("supervision.signalements"))):
     s = db.get(Signalement, sid)
     if s is None:
         raise HTTPException(404, "Signalement introuvable.")
@@ -329,10 +362,13 @@ class Portefeuille(BaseModel):
 
 
 @router.post("/portefeuille")
-def attribuer_portefeuille(data: Portefeuille, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger("superviseur"))):
+def attribuer_portefeuille(data: Portefeuille, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("supervision.affecter"))):
     """Attribue un lot d'entrées encore libres à un agent, qui les traite dans l'ordre de son choix."""
     if data.agent_id not in {a.id for a in _agents(db, u)}:
         raise HTTPException(403, "Cet agent n'est pas dans votre équipe.")
+    l = _verifier_traite(db, u, data.lancement_id)
+    if not perimetre.agent_peut_traiter(l, db.get(Utilisateur, data.agent_id)):
+        raise HTTPException(409, "Cet agent ne fait pas partie des équipes qui traitent ce lancement.")
     if not 1 <= data.nombre <= 500:
         raise HTTPException(400, "Entre 1 et 500 entrées à la fois.")
     stmt = (select(Entree).where(Entree.lancement_id == data.lancement_id, Entree.statut.in_(("disponible", "non_joint")),
@@ -366,7 +402,7 @@ class RetraitPortefeuille(BaseModel):
 
 
 @router.post("/portefeuille/retirer")
-def retirer_portefeuille(data: RetraitPortefeuille, db: Session = Depends(get_db), u: Utilisateur = Depends(exiger("superviseur"))):
+def retirer_portefeuille(data: RetraitPortefeuille, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("supervision.affecter"))):
     if data.agent_id not in {a.id for a in _agents(db, u)}:
         raise HTTPException(403, "Cet agent n'est pas dans votre équipe.")
     stmt = select(Entree).where(Entree.attribuee_a == data.agent_id, Entree.statut.not_in(STATUTS_FINAUX))

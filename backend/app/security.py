@@ -8,9 +8,12 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from sqlalchemy import select
+
 from .config import get_settings
 from .db import get_db
-from .models import JetonRafraichissement, Utilisateur
+from .droits import CODES
+from .models import DerogationPermission, JetonRafraichissement, ProfilPermission, Utilisateur
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -67,17 +70,46 @@ def utilisateur_courant(cred: HTTPAuthorizationCredentials | None = Depends(_bea
     return u
 
 
-def exiger(*roles: str):
-    """Dépendance FastAPI : l'utilisateur doit avoir l'un des rôles donnés. L'administrateur peut tout faire."""
+def permissions_effectives(db: Session, u: Utilisateur) -> set[str]:
+    """Droits du profil, plus les permissions accordées, moins celles retirées (dérogations non expirées).
 
-    def _dep(u: Utilisateur = Depends(utilisateur_courant)) -> Utilisateur:
-        if u.role != "admin" and u.role not in roles:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Action non autorisée pour votre rôle.")
+    L'administrateur a toutes les permissions. Le résultat est gardé le temps de la requête.
+    """
+    deja = getattr(u, "_permissions", None)
+    if deja is not None:
+        return deja
+    if u.role == "admin":
+        res = set(CODES)
+    else:
+        res = set(db.scalars(select(ProfilPermission.permission).where(ProfilPermission.profil == (u.profil or u.role))))
+        now = datetime.now()
+        for d in db.scalars(select(DerogationPermission).where(DerogationPermission.utilisateur_id == u.id)):
+            if d.expire_le is not None and d.expire_le < now:
+                continue
+            if d.effet == "autoriser":
+                res.add(d.permission)
+            else:
+                res.discard(d.permission)
+        res &= set(CODES)
+    u._permissions = res
+    return res
+
+
+def a(db: Session, u: Utilisateur, code: str) -> bool:
+    return code in permissions_effectives(db, u)
+
+
+def permission(*codes: str):
+    """Dépendance FastAPI : l'utilisateur doit avoir toutes ces permissions (matrice des droits)."""
+    for c in codes:
+        if c not in CODES:
+            raise ValueError(f"Permission inconnue : {c}")
+
+    def _perm(u: Utilisateur = Depends(utilisateur_courant), db: Session = Depends(get_db)) -> Utilisateur:
+        manquantes = [c for c in codes if not a(db, u, c)]
+        if manquantes:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Action non autorisée pour votre profil.")
         return u
 
-    return _dep
-
-
-PILOTAGE = ("gestionnaire", "responsable")
-SUIVI = ("admin", "gestionnaire", "responsable", "superviseur")
-VOIT_NUMEROS = ("admin", "gestionnaire", "responsable", "superviseur")
+    _perm.permissions = codes
+    return _perm

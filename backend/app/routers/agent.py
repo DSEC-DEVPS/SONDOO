@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..engine.numeros import formater_paires
 from ..models import STATUTS_FINAUX, Campagne, Entree, Lancement, QuestionnaireVersion, Signalement, Tentative, Utilisateur
-from ..security import exiger
+from ..security import permission
 from ..services import file_appel as f
 from ..services.audit import parametre
 
 router = APIRouter(prefix="/api/agent", tags=["poste agent"])
-agent = exiger("agent", "superviseur")
+agent = permission("poste.sonder")
 STATUTS_AGENT = ("disponible", "pause", "formation", "hors_ligne")
 
 

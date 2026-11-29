@@ -224,12 +224,24 @@ def _enregistrer(db: Session, nouvelles: dict[str, dict], now: datetime) -> dict
 
 
 def alertes_pour(db: Session, u: Utilisateur) -> list[Alerte]:
-    """Les alertes destinées au rôle de l'utilisateur ; un superviseur ne voit que celles de son équipe."""
+    """Les alertes destinées au rôle de l'utilisateur, dans le périmètre de son site ; un superviseur ne voit que
+    celles de son équipe. Un site gestionnaire voit celles de ses lancements, même traités par un autre site."""
+    from .perimetre import agents_du_site, campagnes_visibles, lancements_visibles
+
     res = []
+    lancements = lancements_visibles(db, u)
+    campagnes = campagnes_visibles(db, u)
+    agents = agents_du_site(db, u) if u.role != "superviseur" else None
     for a in db.scalars(select(Alerte).where(Alerte.active.is_(True)).order_by(Alerte.niveau, Alerte.creee_le.desc())):
         if u.role != "admin" and u.role not in a.destinataires:
             continue
         if u.role == "superviseur" and a.equipe_id is not None and a.equipe_id != u.equipe_id:
+            continue
+        if lancements is not None and a.lancement_id is not None and a.lancement_id not in lancements:
+            continue
+        if agents is not None and a.agent_id is not None and a.lancement_id is None and a.agent_id not in agents:
+            continue
+        if campagnes is not None and a.cle.startswith("donnees:") and int(a.cle.split(":")[1]) not in campagnes:
             continue
         res.append(a)
     return res

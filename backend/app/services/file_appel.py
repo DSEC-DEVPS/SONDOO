@@ -21,6 +21,7 @@ from ..models import (
     Tentative,
     Utilisateur,
 )
+from .perimetre import lancements_servis
 from .audit import journaliser, parametre
 
 SERVABLES = ("disponible", "a_rappeler", "non_joint")
@@ -57,10 +58,13 @@ def servir_suivant(db: Session, agent: Utilisateur, now: datetime | None = None)
     actuelle = entree_en_cours(db, agent)
     if actuelle:
         return actuelle
-    lancements = db.execute(select(Lancement.id, Campagne).join(Campagne, Campagne.id == Lancement.campagne_id)
+    lancements = db.execute(select(Lancement, Campagne).join(Campagne, Campagne.id == Lancement.campagne_id)
                             .where(Lancement.statut == "valide", Lancement.en_pause.is_(False))).all()
     autorisees = set(agent.campagnes_autorisees or [])
-    ids = [lid for lid, c in lancements if (not autorisees or c.id in autorisees) and dans_heures_appel(c, now)]
+    # Seulement les lancements traités par le site de l'agent (et par son équipe si des équipes sont retenues)
+    servis = {l.id for l in lancements_servis(db, agent, [l for l, _ in lancements])}
+    ids = [l.id for l, c in lancements
+           if l.id in servis and (not autorisees or c.id in autorisees) and dans_heures_appel(c, now)]
     if not ids:
         return None
     reserve_rappel = timedelta(minutes=int(parametre(db, "rappel_reserve_min") or 15))

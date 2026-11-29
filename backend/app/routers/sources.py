@@ -19,12 +19,13 @@ from ..models import (
     TypeSource,
     Utilisateur,
 )
-from ..security import exiger
+from ..security import permission
 from ..services import sources
 from ..services.audit import dossier_partage, journaliser
 
 router = APIRouter(prefix="/api/sources", tags=["données sources"])
-acces = exiger("admin", "gestionnaire", "responsable")
+acces = permission("sources.consulter")
+charge = permission("sources.charger")
 
 
 def _lot(l: ImportLot) -> dict:
@@ -40,7 +41,7 @@ def lots(db: Session = Depends(get_db), _=Depends(acces)):
 
 @router.post("/televerser")
 async def televerser(fichier: UploadFile = File(...), type_source: str | None = Form(None),
-                     db: Session = Depends(get_db), u: Utilisateur = Depends(acces)):
+                     db: Session = Depends(get_db), u: Utilisateur = Depends(charge)):
     if type_source:
         ts = db.get(TypeSource, type_source)
         if ts is None or not ts.actif:
@@ -50,7 +51,7 @@ async def televerser(fichier: UploadFile = File(...), type_source: str | None = 
 
 
 @router.post("/scruter")
-def scruter(db: Session = Depends(get_db), _=Depends(exiger("admin", "gestionnaire", "responsable"))):
+def scruter(db: Session = Depends(get_db), _=Depends(charge)):
     """Lecture immédiate du dossier partagé (en plus de la lecture planifiée)."""
     return [_lot(l) for l in sources.scruter_dossier(db, dossier_partage(db)["chemin"])]
 
@@ -91,7 +92,7 @@ def lire_correspondances(type_source: str, db: Session = Depends(get_db), _=Depe
 
 @router.put("/correspondances/{type_source}")
 def ecrire_correspondances(type_source: str, data: list[Correspondance], db: Session = Depends(get_db),
-                           u: Utilisateur = Depends(exiger("admin", "responsable"))):
+                           u: Utilisateur = Depends(permission("sources.parametrer"))):
     if type_source not in TYPES_SOURCE:
         raise HTTPException(404, "Type de source inconnu.")
     avant = sources.correspondances(db, type_source)
@@ -107,7 +108,7 @@ def ecrire_correspondances(type_source: str, data: list[Correspondance], db: Ses
 
 # --- Catalogue des sources (déclaration sans code) ---------------------------------------------
 
-gestion = exiger("admin", "responsable")
+gestion = permission("sources.parametrer")
 _CODE = re.compile(r"^[a-z][a-z0-9_]{1,29}$")
 _CLE = re.compile(r"^[a-z_][a-z0-9_]*$")
 

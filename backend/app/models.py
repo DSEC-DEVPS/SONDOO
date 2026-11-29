@@ -40,11 +40,45 @@ def maintenant() -> datetime:
 # --- Organisation ------------------------------------------------------------
 
 
+class Site(Base):
+    """Lieu d'organisation : gère des campagnes, traite des lancements. Sans lien avec le « site » d'un ticket.
+
+    Un site à vision globale voit et gère toutes les campagnes. Le site exécutant par défaut reçoit les lancements
+    validés (sauf exception propre à une campagne).
+    """
+
+    __tablename__ = "site"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nom: Mapped[str] = mapped_column(String(100), unique=True)
+    vision_globale: Mapped[bool] = mapped_column(Boolean, default=False)
+    executant_defaut: Mapped[bool] = mapped_column(Boolean, default=False)
+    actif: Mapped[bool] = mapped_column(Boolean, default=True)
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+
+
+class Profil(Base):
+    """Les 6 rôles d'origine et les profils créés dans la matrice. La famille fixe le périmètre (voir droits.py)."""
+
+    __tablename__ = "profil"
+    code: Mapped[str] = mapped_column(String(40), primary_key=True)
+    libelle: Mapped[str] = mapped_column(String(120), unique=True)
+    famille: Mapped[str] = mapped_column(String(20))
+    systeme: Mapped[bool] = mapped_column(Boolean, default=False)
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+
+
+class ProfilPermission(Base):
+    __tablename__ = "profil_permission"
+    profil: Mapped[str] = mapped_column(ForeignKey("profil.code"), primary_key=True)
+    permission: Mapped[str] = mapped_column(String(60), primary_key=True)
+
+
 class Equipe(Base):
     __tablename__ = "equipe"
     id: Mapped[int] = mapped_column(primary_key=True)
     nom: Mapped[str] = mapped_column(String(100), unique=True)
     superviseur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id", use_alter=True))
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
 
 
 class Utilisateur(Base):
@@ -53,7 +87,11 @@ class Utilisateur(Base):
     login: Mapped[str] = mapped_column(String(60), unique=True)
     nom: Mapped[str] = mapped_column(String(120))
     matricule: Mapped[str | None] = mapped_column(String(40))
+    # Famille du profil (l'un des 6 rôles d'origine) : fixe le périmètre et le fonctionnement (file d'appel…)
     role: Mapped[str] = mapped_column(String(20))
+    # Profil de la matrice des droits ; par défaut, le profil système du même nom que le rôle
+    profil: Mapped[str | None] = mapped_column(ForeignKey("profil.code"))
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
     mot_de_passe_hash: Mapped[str] = mapped_column(String(100))
     equipe_id: Mapped[int | None] = mapped_column(ForeignKey("equipe.id"))
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -70,6 +108,21 @@ class Utilisateur(Base):
     cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
 
     equipe: Mapped[Equipe | None] = relationship(foreign_keys=[equipe_id])
+
+
+class DerogationPermission(Base):
+    """Droit accordé ou retiré à une personne, en plus de son profil ; éventuellement jusqu'à une date."""
+
+    __tablename__ = "derogation_permission"
+    __table_args__ = (UniqueConstraint("utilisateur_id", "permission"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    utilisateur_id: Mapped[int] = mapped_column(ForeignKey("utilisateur.id"), index=True)
+    permission: Mapped[str] = mapped_column(String(60))
+    effet: Mapped[str] = mapped_column(String(10))  # autoriser | refuser
+    expire_le: Mapped[datetime | None] = mapped_column(DateTime)
+    motif: Mapped[str | None] = mapped_column(String(500))
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
 
 
 class StatutAgentHisto(Base):
@@ -295,6 +348,9 @@ class Campagne(Base):
     # Code du modèle d'origine (froid, chaud, svi, dimelo, oe…) : indicatif, aucun traitement n'en dépend
     type: Mapped[str] = mapped_column(String(40))
     modele_id: Mapped[int | None] = mapped_column(ForeignKey("modele_campagne.id"), index=True)
+    # Site gestionnaire ; site qui traite ses lancements par défaut, s'il diffère du site exécutant par défaut
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
+    site_executant_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"))
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
     delai_exclusion_jours: Mapped[int] = mapped_column(Integer, default=45)
     # Paramètres d'appel (7.3)
@@ -377,6 +433,9 @@ class Lancement(Base):
     blocages: Mapped[list] = mapped_column(JSON, default=list)
     priorite: Mapped[int] = mapped_column(Integer, default=0)
     en_pause: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Site qui traite le lancement, et ses équipes retenues (liste vide : toutes les équipes du site)
+    site_executant_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
+    equipes: Mapped[list] = mapped_column(JSON, default=list)
     date_limite: Mapped[datetime | None] = mapped_column(DateTime)
     cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)

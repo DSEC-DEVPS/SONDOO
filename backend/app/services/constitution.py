@@ -247,9 +247,11 @@ def calculer(db: Session, campagne: Campagne, jour: date, utilisateur_id: int | 
     if ajustes:
         instantane["parametres_quota_campagne"] = dict(instantane["parametres_quota"])
         instantane["parametres_quota"].update(ajustes)
+    from .perimetre import site_executant_propose
     lancement = Lancement(campagne_id=campagne.id, date_reference=jour, statut="calcule",
                           graine=graine if graine is not None else random.randrange(1, 2**31 - 1),
-                          instantane=instantane, cree_par=utilisateur_id, alertes=alertes)
+                          instantane=instantane, cree_par=utilisateur_id, alertes=alertes,
+                          site_executant_id=site_executant_propose(db, campagne), equipes=[])
     db.add(lancement)
     db.flush()
     retenus, entonnoir, blocages = selectionner(db, definition, instantane, jour)
@@ -374,6 +376,8 @@ def valider(db: Session, lancement: Lancement, utilisateur_id: int) -> dict:
         raise ErreurLancement("Ce lancement n'est pas en attente de validation.")
     if lancement.blocages:
         raise ErreurLancement("Le lancement est bloqué : " + " ".join(lancement.blocages))
+    if lancement.site_executant_id is None:
+        raise ErreurLancement("Choisissez le site qui traite ce lancement (aucun site exécutant par défaut n'est défini).")
     erreurs = erreurs_grille(db, lancement)
     if erreurs:
         raise ErreurLancement(" ".join(erreurs))
