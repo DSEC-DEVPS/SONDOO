@@ -73,7 +73,8 @@ PERMISSIONS: list[tuple[str, str, tuple[str, ...]]] = [
 
     ("reporting.consulter", "Voir les tableaux de bord, verbatims et exports de son périmètre", (G, R, S, A, L)),
     ("reporting.sondages_complets", "Exporter les sondages complets (réponses, commentaires, corrections, contrôles)", (G, R, S, L)),
-    ("reporting.voir_numeros", "Voir les numéros des clients en clair", SUIVI),
+    # En clair pour tous par défaut (écrans et exports) ; la matrice permet encore de masquer pour un profil ou un compte
+    ("reporting.voir_numeros", "Voir les numéros des clients en clair", FAMILLES),
     ("reporting.clients", "Suivre les clients très insatisfaits", (G, R)),
     ("reporting.rapports", "Voir les rapports mensuels", (G, R, L)),
     ("reporting.rapports_generer", "Produire un rapport mensuel", (G, R)),

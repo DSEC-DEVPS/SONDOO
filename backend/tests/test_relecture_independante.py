@@ -45,12 +45,18 @@ def test_cellules_jamais_formules():
     assert fichier_csv(["a"], [["=1+1"]]).decode("utf-8-sig").splitlines()[1] == "'=1+1"
 
 
-def test_export_masque_les_numeros_dans_les_textes(client, db):
+def test_export_numeros_dans_les_textes_suivent_le_droit(client, db):
     lid = _lancement_valide(client, db)
     a1 = _agent(db, "agent1")
     e = _en_appel(db, a1, datetime.now() - timedelta(hours=1))
     file_appel.sauvegarder(db, e, a1, {"Q7": {"valeur": "Rappeler au 07 12 34 56 78 svp"}}, None, None)
     file_appel.enregistrer_issue(db, e, a1, "sonde", now=datetime.now())
+    lect = connecter(client, "lecteur")
+    r = client.get("/api/reporting/export", headers=lect, params={"vue": "sondages_complets", "lancement_id": lid})
+    lignes = list(load_workbook(io.BytesIO(r.content)).worksheets[0].iter_rows(values_only=True))
+    assert "07 12 34 56 78" in " ".join(str(v) for v in lignes[1] if v)  # en clair par défaut
+    adm = connecter(client, "admin", "Admin123!")
+    client.put("/api/droits/profils/lecteur/permissions/reporting.voir_numeros", headers=adm, json={"accorde": False})
     lect = connecter(client, "lecteur")
     r = client.get("/api/reporting/export", headers=lect, params={"vue": "sondages_complets", "lancement_id": lid})
     assert r.status_code == 200, r.text

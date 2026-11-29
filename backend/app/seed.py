@@ -165,6 +165,15 @@ def assurer_droits(db: Session) -> None:
             p.valeur = sorted(connues | set(CODES))
     for u in db.scalars(select(Utilisateur).where(Utilisateur.profil.is_(None))):
         u.profil = u.role
+    # Une fois : numéros en clair pour tous les profils, écrans et exports (décision métier de novembre 2026).
+    # Les dérogations « refuser » posées sur un compte restent appliquées.
+    if db.get(ParametreGlobal, "_numeros_en_clair_pour_tous") is None:
+        db.flush()
+        accordees = {(x.profil, x.permission) for x in db.scalars(select(ProfilPermission))}
+        for prof in db.scalars(select(Profil)):
+            if (prof.code, "reporting.voir_numeros") not in accordees:
+                db.add(ProfilPermission(profil=prof.code, permission="reporting.voir_numeros"))
+        db.add(ParametreGlobal(cle="_numeros_en_clair_pour_tous", valeur=True))
     db.commit()
 
 

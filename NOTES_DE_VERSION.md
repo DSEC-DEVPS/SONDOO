@@ -118,7 +118,7 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 - **Où le trouver** : page du lancement (bouton « Exporter les sondages complets ») et Reporting, où l'export suit les filtres.
 - **Droits** :
   - nouvelle permission `reporting.sondages_complets`, accordée par défaut au gestionnaire, au responsable, au superviseur et au lecteur ;
-  - les numéros sont masqués pour qui n'a pas `reporting.voir_numeros` ;
+  - les numéros apparaissent en clair, comme à l'écran (voir « Numéros en clair pour tous » plus bas) ;
   - le périmètre du rôle et du site est appliqué ;
   - chaque export est journalisé.
 
@@ -146,16 +146,24 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 
 ---
 
+## Numéros en clair pour tous (demande du 29 novembre)
+
+- Les numéros des clients apparaissent **en clair pour toute personne qui a accès à un écran ou à un export**, lecteur compris : colonne « Numéro », numéros cités dans les commentaires, verbatims, contre-appels, suivi des clients.
+- Techniquement, la permission « Voir les numéros des clients en clair » (`reporting.voir_numeros`) est désormais donnée **par défaut à tous les profils**. Sur une installation existante, elle est accordée **une seule fois** au démarrage à tous les profils, personnalisés compris.
+- Le masquage reste disponible si un jour il le faut : l'administrateur retire cette permission à un profil, ou à un compte par dérogation, dans la matrice des droits. Un retrait fait dans l'écran n'est jamais annulé au démarrage suivant.
+
+---
+
 ## Chantier 7 – Vérification et livraison
 
 - Tous les tests ont été rejoués, les migrations testées sur MariaDB, et le code relu de façon indépendante.
 - **Corrections issues de la relecture**, chacune couverte par un test (`tests/test_relecture_independante.py`) :
   - **comptes administrateur** : seul un administrateur crée, modifie ou déverrouille un compte administrateur ; personne ne change son propre rôle ou profil ; le droit de modifier la matrice ne se délègue à aucun profil ni compte ;
-  - **export « Sondages complets »** : les numéros cités dans les textes libres (commentaires, précisions, notes, justifications) sont masqués pour qui ne voit pas les numéros. Le masquage couvre aussi les numéros à 10 chiffres ;
+  - **export « Sondages complets »** : les numéros cités dans les textes libres (commentaires, précisions, notes, justifications) suivent le même droit que la colonne « Numéro » : en clair par défaut, masqués seulement si l'administrateur retire le droit. Le masquage couvre aussi les numéros à 10 chiffres ;
   - **cellules Excel et CSV** : un texte commençant par `=`, `+`, `-` ou `@` reste du texte et ne devient jamais une formule, dans tous les exports ;
   - **périmètre** :
     - « Mettre en relecture » et le traitement d'un client très insatisfait restent dans le périmètre de l'équipe ou du site ;
-    - les numéros des contre-appels et du suivi des clients sont masqués sans le droit `reporting.voir_numeros` ;
+    - les numéros des contre-appels et du suivi des clients suivent le droit `reporting.voir_numeros` (en clair par défaut) ;
     - les filtres du reporting ne révèlent pas le nom d'un lancement hors périmètre ;
   - **règles de cohérence** : au moment de « Sondé », une question de « alors » laissée vide ne contourne plus une règle. Le poste et le serveur appliquent le même calcul. Une règle qui cite une réponse qui n'existe plus est signalée, et le code d'une règle est limité à 40 caractères ;
   - **correction par le superviseur** :

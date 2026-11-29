@@ -92,9 +92,15 @@ def test_droits_et_verbatims(client, db):
     g = connecter(client, "gestionnaire")
     v = client.get("/api/reporting/verbatims", headers=g, params={"recherche": "facture"}).json()
     assert len(v) == 1 and "76 12 34 56" in v[0]["texte"] and v[0]["note"] == "Très insatisfait"
-    # Le lecteur ne voit aucun numéro, même cité dans un verbatim, ni l'entrée
+    # Par défaut, le lecteur voit les numéros comme tout le monde
     lec = connecter(client, "lecteur")
     vl = client.get("/api/reporting/verbatims", headers=lec).json()
+    assert vl and "76 12 34 56" in vl[0]["texte"]
+    # Si l'administrateur retire « voir les numéros » au profil : plus aucun numéro, même cité, ni l'entrée
+    adm = connecter(client, "admin", "Admin123!")
+    assert client.put("/api/droits/profils/lecteur/permissions/reporting.voir_numeros", headers=adm,
+                      json={"accorde": False}).status_code == 200
+    vl = client.get("/api/reporting/verbatims", headers=connecter(client, "lecteur")).json()
     assert vl and "76 12" not in vl[0]["texte"] and vl[0]["entree_id"] is None
     assert client.get("/api/reporting/clients", headers=lec).status_code == 403
     assert client.get("/api/reporting/synthese", headers=lec).json()["indicateurs"]["sondees"] == 5

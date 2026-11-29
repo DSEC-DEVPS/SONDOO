@@ -82,7 +82,11 @@ def test_numeros_masques_perimetre_et_droits(client, db):
     lid, e2, _ = _deux_sondes(client, db)
     lecteur = connecter(client, "lecteur")
     _, lignes = _feuille(_classeur(client.get(f"{URL}&lancement_id={lid}", headers=lecteur)))
-    assert "••" in lignes[0]["Numéro"]
+    assert lignes[0]["Numéro"].replace(" ", "") == db.get(Entree, e2.id).numero  # en clair par défaut, comme à l'écran
+    adm = connecter(client, "admin", "Admin123!")
+    client.put("/api/droits/profils/lecteur/permissions/reporting.voir_numeros", headers=adm, json={"accorde": False})
+    _, lignes = _feuille(_classeur(client.get(f"{URL}&lancement_id={lid}", headers=connecter(client, "lecteur"))))
+    assert "••" in lignes[0]["Numéro"]  # masqué si l'administrateur retire le droit
     # Un agent n'exporte pas les sondages complets ; le CSV n'est pas proposé
     assert client.get(URL, headers=connecter(client, "agent1")).status_code == 403
     assert client.get(URL + "&format=csv", headers=connecter(client, "gestionnaire")).status_code == 400
