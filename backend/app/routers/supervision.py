@@ -25,6 +25,7 @@ from ..models import (
 )
 from ..security import permission
 from ..services import perimetre, surveillance
+from ..libelles import ACTIONS_SIGNALEMENT, ISSUES as ISSUES_LIB, MOTIFS_SIGNALEMENT, RAISONS_CONTROLE, STATUTS_CONTRE_APPEL, STATUTS_RELECTURE, statut_controle
 from ..services.audit import journaliser, parametre
 
 router = APIRouter(prefix="/api/supervision", tags=["supervision"])
@@ -90,12 +91,15 @@ def equipe(db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur))
     for a in agents:
         stats[a.id]["temps"] = {k: round(v) for k, v in temps[a.id].items()}
     a_relire = db.scalar(select(func.count()).select_from(Controle).where(
-        Controle.statut == "a_controler", Controle.agent_id.in_(ids))) if ids else 0
+        Controle.statut.in_(("a_controler", "a_verifier")), Controle.agent_id.in_(ids))) if ids else 0
+    a_voir = db.scalar(select(func.count()).select_from(Tentative).where(
+        Tentative.signalee.is_(True), Tentative.vue_le.is_(None), Tentative.agent_id.in_(ids))) if ids else 0
     ouverts = db.scalar(select(func.count()).select_from(Signalement).where(
         Signalement.statut == "ouvert", Signalement.agent_id.in_(ids))) if ids else 0
     return {
         "a_controler": a_relire,
         "signalements": ouverts,
+        "tentatives_a_voir": a_voir,
         "agents": [{"id": a.id, "nom": a.nom, "statut": a.statut_agent, "depuis": a.statut_depuis,
                     "entree_id": en_cours[a.id].id if a.id in en_cours else None,
                     "lancement_id": en_cours[a.id].lancement_id if a.id in en_cours else None,
@@ -193,7 +197,13 @@ def recalculer(db: Session = Depends(get_db), u: Utilisateur = Depends(supervise
 # --- Contrôle des réponses (10.4) et contre-appels (8.1) -----------------------------
 
 
-RESULTATS = {"relecture": ("conforme", "a_verifier", "corrige"), "contre_appel": ("confirme", "non_confirme", "injoignable")}
+# Ce qu'un contrôleur peut noter, selon l'état du contrôle (la correction d'une réponse passe par /reponses)
+TRANSITIONS = {
+    "relecture": {"a_controler": ("conforme", "a_verifier"), "conforme": ("a_verifier",), "a_verifier": ("anomalie_close",)},
+    "contre_appel": {"a_controler": ("confirme", "non_confirme", "injoignable"), "injoignable": ("confirme", "non_confirme")},
+}
+COMMENTAIRE_OBLIGATOIRE = {"a_verifier": "Décrivez l'anomalie à traiter.", "non_confirme": "Notez ce que le client a dit.",
+                           "anomalie_close": "Expliquez pourquoi l'anomalie est close sans correction."}
 
 
 def _equipe_ids(db: Session, u: Utilisateur) -> set[int] | None:
@@ -206,26 +216,65 @@ def _dernier_agent(db: Session, eid: int) -> int | None:
                      .order_by(Tentative.id.desc()).limit(1))
 
 
-@router.get("/controles")
-def controles(type: str = "relecture", statut: str = "a_controler", db: Session = Depends(get_db),
-              u: Utilisateur = Depends(superviseur)):
-    stmt = (select(Controle, Entree, Utilisateur.nom).join(Entree, Entree.id == Controle.entree_id)
-            .outerjoin(Utilisateur, Utilisateur.id == Controle.agent_id)
-            .where(Controle.type == type).order_by(Controle.id.desc()).limit(300))
-    if statut != "tous":
-        stmt = stmt.where(Controle.statut.in_(statut.split(",")))
+def _controles_stmt(db: Session, u: Utilisateur, type: str, agent_id: int | None, raison: str | None,
+                    lancement_id: int | None):
+    stmt = select(Controle, Entree).join(Entree, Entree.id == Controle.entree_id)
+    if type != "tous":
+        stmt = stmt.where(Controle.type == type)
+    if agent_id:
+        stmt = stmt.where(Controle.agent_id == agent_id)
+    if raison:
+        stmt = stmt.where(Controle.raison == raison)
+    if lancement_id:
+        stmt = stmt.where(Entree.lancement_id == lancement_id)
     equipe = _equipe_ids(db, u)
     if equipe is not None:
-        stmt = stmt.where(Controle.agent_id.in_(equipe))
+        stmt = stmt.where(Controle.agent_id.in_(equipe or {-1}))
+    return stmt
+
+
+@router.get("/controles")
+def controles(type: str = "tous", statut: str = "a_traiter", agent_id: int | None = None, raison: str | None = None,
+              lancement_id: int | None = None, db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+    """Contrôles réunis : relectures et contre-appels. « a_traiter » = Non relu, Anomalie à traiter, À rappeler."""
+    stmt = _controles_stmt(db, u, type, agent_id, raison, lancement_id).order_by(Controle.id.desc()).limit(500)
+    if statut == "a_traiter":
+        stmt = stmt.where(Controle.statut.in_(("a_controler", "a_verifier")))
+    elif statut != "tous":
+        stmt = stmt.where(Controle.statut.in_(statut.split(",")))
+    lignes = db.execute(stmt).all()
+    noms = dict(db.execute(select(Utilisateur.id, Utilisateur.nom)).all())
+    dernieres = {}
+    ids = [e.id for _, e in lignes]
+    if ids:
+        for t in db.scalars(select(Tentative).where(Tentative.entree_id.in_(ids), Tentative.issue.is_not(None))
+                            .order_by(Tentative.id)):
+            dernieres[t.entree_id] = t
     res = []
-    for c, e, nom in db.execute(stmt):
-        t = db.scalar(select(Tentative).where(Tentative.entree_id == e.id, Tentative.issue.is_not(None))
-                      .order_by(Tentative.id.desc()).limit(1))
-        res.append({"id": c.id, "type": c.type, "entree_id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne,
-                    "agent": nom, "raison": c.raison, "statut": c.statut, "commentaire": c.commentaire, "cree_le": c.cree_le,
-                    "issue": t.issue if t else None, "duree_s": (t.fin - t.debut).total_seconds() if t and t.fin else None,
-                    "statut_entree": e.statut, "numero": formater_paires(e.numero) if c.type == "contre_appel" else None})
+    for c, e in lignes:
+        t = dernieres.get(e.id)
+        res.append({"id": c.id, "type": c.type, "type_libelle": "Relecture" if c.type == "relecture" else "Contre-appel",
+                    "entree_id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne, "agent": noms.get(c.agent_id),
+                    "agent_id": c.agent_id, "raison": c.raison, "raison_libelle": RAISONS_CONTROLE.get(c.raison, c.raison),
+                    "statut": c.statut, "statut_libelle": statut_controle(c.type, c.statut), "commentaire": c.commentaire,
+                    "suivi": c.suivi, "controle_par": noms.get(c.controle_par), "controle_le": c.controle_le,
+                    "cree_le": c.cree_le, "issue": t.issue if t else None,
+                    "duree_s": (t.fin - t.debut).total_seconds() if t and t.fin else None, "statut_entree": e.statut,
+                    "numero": formater_paires(e.numero) if c.type == "contre_appel" else None})
     return res
+
+
+@router.get("/controles/compteurs")
+def compteurs_controles(agent_id: int | None = None, raison: str | None = None, lancement_id: int | None = None,
+                        db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+    """Nombre de contrôles par type et par état, dans le périmètre et selon les filtres."""
+    sous = _controles_stmt(db, u, "tous", agent_id, raison, lancement_id).with_only_columns(
+        Controle.type, Controle.statut, func.count()).group_by(Controle.type, Controle.statut)
+    res = {"relecture": {k: 0 for k in STATUTS_RELECTURE}, "contre_appel": {k: 0 for k in STATUTS_CONTRE_APPEL}}
+    for type_, statut, n in db.execute(sous):
+        res.setdefault(type_, {})[statut] = n
+    return {"compteurs": res, "libelles": {"relecture": STATUTS_RELECTURE, "contre_appel": STATUTS_CONTRE_APPEL},
+            "raisons": RAISONS_CONTROLE}
 
 
 class ResultatControle(BaseModel):
@@ -242,16 +291,24 @@ def noter_controle(cid: int, data: ResultatControle, db: Session = Depends(get_d
     equipe = _equipe_ids(db, u)
     if equipe is not None and c.agent_id not in equipe:
         raise HTTPException(403, "Cette entrée a été traitée par un agent d'une autre équipe.")
-    if data.statut not in RESULTATS[c.type]:
+    tous = {x for v in TRANSITIONS[c.type].values() for x in v}
+    if data.statut not in tous:
         raise HTTPException(400, "Résultat inconnu.")
-    if data.statut in ("a_verifier", "non_confirme") and not (data.commentaire or "").strip():
-        raise HTTPException(400, "Expliquez ce qui doit être vérifié.")
+    if data.statut not in TRANSITIONS[c.type].get(c.statut, ()):
+        raise HTTPException(409, f"Ce contrôle est « {statut_controle(c.type, c.statut)} » : il ne peut pas passer à "
+                                 f"« {statut_controle(c.type, data.statut)} ».")
+    commentaire = (data.commentaire or "").strip() or None
+    if data.statut in COMMENTAIRE_OBLIGATOIRE and not commentaire:
+        raise HTTPException(400, COMMENTAIRE_OBLIGATOIRE[data.statut])
     avant = c.statut
-    c.statut, c.commentaire, c.controle_par, c.controle_le = data.statut, data.commentaire, u.id, datetime.now()
+    if data.statut == "anomalie_close":  # l'anomalie décrite reste, la clôture s'ajoute
+        c.statut, c.suivi, c.suivi_par, c.suivi_le = data.statut, commentaire, u.id, datetime.now()
+    else:
+        c.statut, c.commentaire, c.controle_par, c.controle_le = data.statut, commentaire, u.id, datetime.now()
     journaliser(db, u.id, f"controle.{c.type}", f"entree:{c.entree_id}", avant={"statut": avant},
-                apres={"statut": c.statut}, commentaire=data.commentaire)
+                apres={"statut": c.statut}, commentaire=commentaire)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "statut": c.statut, "statut_libelle": statut_controle(c.type, c.statut)}
 
 
 class DemandeContreAppels(BaseModel):
@@ -322,7 +379,11 @@ def corriger(eid: int, question: str, data: Correction, db: Session = Depends(ge
     if c is None:
         c = Controle(entree_id=eid, agent_id=agent, type="relecture", raison="demande")
         db.add(c)
-    c.statut, c.controle_par, c.controle_le = "corrige", u.id, datetime.now()
+    if c.statut == "a_verifier":  # suite de l'anomalie : la correction la traite
+        c.suivi, c.suivi_par, c.suivi_le = f"{question} corrigée : {data.motif.strip()}"[:500], u.id, datetime.now()
+    else:
+        c.controle_par, c.controle_le = u.id, datetime.now()
+    c.statut = "corrige"
     journaliser(db, u.id, "reponse.correction", f"entree:{eid}/question:{question}", avant=avant,
                 apres={"valeur": data.valeur, "precision": data.precision, "commentaire": data.commentaire},
                 commentaire=data.motif)
@@ -333,22 +394,36 @@ def corriger(eid: int, question: str, data: Correction, db: Session = Depends(ge
 # --- Signalements des agents (D-10) --------------------------------------------------
 
 
+def _signalement(s: Signalement, e: Entree, nom: str | None, noms: dict) -> dict:
+    return {"id": s.id, "entree_id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne, "agent": nom,
+            "motif": s.motif, "motif_libelle": MOTIFS_SIGNALEMENT.get(s.motif, s.motif), "commentaire": s.commentaire,
+            "statut": s.statut, "cree_le": s.cree_le, "reponse": s.reponse, "action": s.action,
+            "action_libelle": ACTIONS_SIGNALEMENT.get(s.action or "", s.action), "traite_par": noms.get(s.traite_par),
+            "traite_le": s.traite_le, "motif_ticket": (e.donnees or {}).get("motif")}
+
+
 @router.get("/signalements")
 def signalements(statut: str = "ouvert", db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+    """Entrées signalées par les agents eux-mêmes (distinctes des alertes automatiques sur les tentatives)."""
     stmt = (select(Signalement, Entree, Utilisateur.nom).join(Entree, Entree.id == Signalement.entree_id)
             .join(Utilisateur, Utilisateur.id == Signalement.agent_id).order_by(Signalement.id.desc()).limit(300))
     if statut != "tous":
         stmt = stmt.where(Signalement.statut == statut)
     equipe = _equipe_ids(db, u)
     if equipe is not None:
-        stmt = stmt.where(Signalement.agent_id.in_(equipe))
-    return [{"id": s.id, "entree_id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne, "agent": nom,
-             "motif": s.motif, "commentaire": s.commentaire, "statut": s.statut, "cree_le": s.cree_le,
-             "reponse": s.reponse, "motif_ticket": (e.donnees or {}).get("motif")} for s, e, nom in db.execute(stmt)]
+        stmt = stmt.where(Signalement.agent_id.in_(equipe or {-1}))
+    noms = dict(db.execute(select(Utilisateur.id, Utilisateur.nom)).all())
+    return [_signalement(s, e, nom, noms) for s, e, nom in db.execute(stmt)]
+
+
+@router.get("/signalements/actions")
+def actions_signalement(_=Depends(superviseur)):
+    return ACTIONS_SIGNALEMENT
 
 
 class Traitement(BaseModel):
-    reponse: str | None = None
+    action: str
+    reponse: str
 
 
 @router.post("/signalements/{sid}/traiter")
@@ -356,10 +431,61 @@ def traiter(sid: int, data: Traitement, db: Session = Depends(get_db), u: Utilis
     s = db.get(Signalement, sid)
     if s is None:
         raise HTTPException(404, "Signalement introuvable.")
-    s.statut, s.traite_par, s.traite_le, s.reponse = "traite", u.id, datetime.now(), data.reponse
-    journaliser(db, u.id, "signalement.traitement", f"entree:{s.entree_id}", commentaire=data.reponse)
+    equipe = _equipe_ids(db, u)
+    if equipe is not None and s.agent_id not in equipe:
+        raise HTTPException(403, "Ce signalement vient d'un agent d'une autre équipe.")
+    if s.statut != "ouvert":
+        raise HTTPException(409, "Ce signalement a déjà été traité.")
+    if data.action not in ACTIONS_SIGNALEMENT:
+        raise HTTPException(400, "Choisissez la suite donnée au signalement.")
+    if len(data.reponse.strip()) < 3:
+        raise HTTPException(400, "Décrivez ce qui a été fait.")
+    s.statut, s.traite_par, s.traite_le = "traite", u.id, datetime.now()
+    s.action, s.reponse = data.action, data.reponse.strip()
+    journaliser(db, u.id, "signalement.traitement", f"entree:{s.entree_id}", apres={"action": data.action},
+                commentaire=s.reponse)
     db.commit()
     return {"ok": True}
+
+
+# --- Alertes automatiques sur les tentatives (issue trop rapide, appel abandonné…) ----------
+
+
+@router.get("/tentatives-signalees")
+def tentatives_signalees(vues: str = "non", db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+    """Tentatives repérées automatiquement par SONDOO ; la supervision les marque comme vues."""
+    stmt = (select(Tentative, Entree).join(Entree, Entree.id == Tentative.entree_id)
+            .where(Tentative.signalee.is_(True)).order_by(Tentative.id.desc()).limit(500))
+    if vues == "non":
+        stmt = stmt.where(Tentative.vue_le.is_(None))
+    elif vues == "oui":
+        stmt = stmt.where(Tentative.vue_le.is_not(None))
+    equipe = _equipe_ids(db, u)
+    if equipe is not None:
+        stmt = stmt.where(Tentative.agent_id.in_(equipe or {-1}))
+    noms = dict(db.execute(select(Utilisateur.id, Utilisateur.nom)).all())
+    return [{"id": t.id, "entree_id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne, "agent": noms.get(t.agent_id),
+             "debut": t.debut, "fin": t.fin, "issue": t.issue, "issue_libelle": ISSUES_LIB.get(t.issue or "", "Sans issue"),
+             "motif": t.motif_signalement, "vue_par": noms.get(t.vue_par), "vue_le": t.vue_le}
+            for t, e in db.execute(stmt)]
+
+
+class Vues(BaseModel):
+    ids: list[int]
+
+
+@router.post("/tentatives-signalees/vues")
+def marquer_vues(data: Vues, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("supervision.noter"))):
+    equipe = _equipe_ids(db, u)
+    n = 0
+    for t in db.scalars(select(Tentative).where(Tentative.id.in_(data.ids or [-1]), Tentative.signalee.is_(True),
+                                               Tentative.vue_le.is_(None))):
+        if equipe is not None and t.agent_id not in equipe:
+            raise HTTPException(403, "Une de ces tentatives a été faite par un agent d'une autre équipe.")
+        t.vue_par, t.vue_le = u.id, datetime.now()
+        n += 1
+    db.commit()
+    return {"vues": n}
 
 
 # --- Portefeuilles (7.1) ---------------------------------------------------------------

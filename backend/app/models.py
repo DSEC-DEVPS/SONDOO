@@ -518,6 +518,9 @@ class Tentative(Base):
     rappel_pour: Mapped[datetime | None] = mapped_column(DateTime)
     signalee: Mapped[bool] = mapped_column(Boolean, default=False)
     motif_signalement: Mapped[str | None] = mapped_column(String(120))
+    # Alerte automatique sur la tentative, marquée comme vue par la supervision
+    vue_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    vue_le: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Reponse(Base):
@@ -586,9 +589,14 @@ class Controle(Base):
     agent_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"), index=True)
     type: Mapped[str] = mapped_column(String(20))  # relecture | contre_appel
     raison: Mapped[str] = mapped_column(String(40))  # echantillon | questionnaire_court | demande | incoherence
-    # a_controler, puis conforme | a_verifier | corrige (relecture) ; confirme | non_confirme | injoignable (contre-appel)
+    # Relecture : a_controler (Non relu), conforme, a_verifier (Anomalie à traiter), puis corrige ou anomalie_close.
+    # Contre-appel : a_controler (À rappeler), confirme, non_confirme, injoignable. Libellés : app/libelles.py
     statut: Mapped[str] = mapped_column(String(20), default="a_controler", index=True)
     commentaire: Mapped[str | None] = mapped_column(String(500))
+    # Suite donnée à une anomalie : motif de la correction, ou commentaire de clôture
+    suivi: Mapped[str | None] = mapped_column(String(500))
+    suivi_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    suivi_le: Mapped[datetime | None] = mapped_column(DateTime)
     cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
     controle_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     controle_le: Mapped[datetime | None] = mapped_column(DateTime)
@@ -608,6 +616,7 @@ class Signalement(Base):
     traite_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     traite_le: Mapped[datetime | None] = mapped_column(DateTime)
     reponse: Mapped[str | None] = mapped_column(String(500))
+    action: Mapped[str | None] = mapped_column(String(40))  # suite donnée, voir app/libelles.py
 
 
 # --- Reporting et conservation (module F, 3.3) -------------------------------

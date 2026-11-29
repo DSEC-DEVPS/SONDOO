@@ -123,7 +123,7 @@ def test_signalement_et_portefeuille(client, db):
                 json={"motif": "client_mecontent", "commentaire": "Très énervé, demande un rappel du service"})
     s = client.get("/api/supervision/signalements", headers=sup).json()
     assert s[0]["motif"] == "client_mecontent"
-    client.post(f"/api/supervision/signalements/{s[0]['id']}/traiter", headers=sup, json={"reponse": "Transmis au BO"})
+    client.post(f"/api/supervision/signalements/{s[0]['id']}/traiter", headers=sup, json={"action": "transmis", "reponse": "Transmis au BO"})
     assert client.get("/api/supervision/signalements", headers=sup).json() == []
     client.post(f"/api/agent/entrees/{e['id']}/liberer", headers=a1)
     # Portefeuille : 5 entrées pour agent2, traitées dans l'ordre de son choix, invisibles pour agent1

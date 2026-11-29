@@ -23,3 +23,11 @@ RAISONS_CONTROLE = {
 def statut_controle(type_: str, statut: str | None) -> str:
     table = STATUTS_CONTRE_APPEL if type_ == "contre_appel" else STATUTS_RELECTURE
     return table.get(statut or "", statut or "")
+
+MOTIFS_SIGNALEMENT = {"client_mecontent": "Client mécontent", "donnees_erronees": "Données du ticket erronées", "autre": "Autre"}
+# Suite donnée par la supervision à un signalement d'agent
+ACTIONS_SIGNALEMENT = {
+    "client_rappele": "Client rappelé par la supervision", "donnees_corrigees": "Données du ticket corrigées",
+    "transmis": "Transmis au service concerné", "agent_accompagne": "Agent accompagné ou formé",
+    "sans_suite": "Classé sans suite",
+}

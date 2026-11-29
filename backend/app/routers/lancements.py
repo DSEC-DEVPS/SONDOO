@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..engine.numeros import formater_paires
+from ..libelles import ACTIONS_SIGNALEMENT, MOTIFS_SIGNALEMENT, RAISONS_CONTROLE, statut_controle
 from ..models import (
     Site,
     ISSUES_SANS_CONTACT,
@@ -19,6 +20,7 @@ from ..models import (
     Quota,
     JustificationCoherence,
     Reponse,
+    Signalement,
     Tentative,
     Utilisateur,
 )
@@ -251,13 +253,25 @@ def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depen
     tentatives = db.execute(select(Tentative, Utilisateur.nom).join(Utilisateur, Utilisateur.id == Tentative.agent_id)
                             .where(Tentative.entree_id == eid).order_by(Tentative.id)).all()
     version = db.get(QuestionnaireVersion, e.questionnaire_version_id) if e.questionnaire_version_id else None
-    controles = [{"id": c.id, "type": c.type, "statut": c.statut, "raison": c.raison, "commentaire": c.commentaire}
-                 for c in db.scalars(select(Controle).where(Controle.entree_id == eid))]
+    noms = dict(db.execute(select(Utilisateur.id, Utilisateur.nom)).all())
+    controles = [{"id": c.id, "type": c.type, "statut": c.statut, "statut_libelle": statut_controle(c.type, c.statut),
+                  "raison": c.raison, "raison_libelle": RAISONS_CONTROLE.get(c.raison, c.raison), "commentaire": c.commentaire,
+                  "controle_par": noms.get(c.controle_par), "controle_le": c.controle_le, "suivi": c.suivi,
+                  "suivi_par": noms.get(c.suivi_par), "suivi_le": c.suivi_le}
+                 for c in db.scalars(select(Controle).where(Controle.entree_id == eid).order_by(Controle.type.desc()))]
+    signalements = [{"id": s.id, "agent": noms.get(s.agent_id), "motif": s.motif,
+                     "motif_libelle": MOTIFS_SIGNALEMENT.get(s.motif, s.motif), "commentaire": s.commentaire,
+                     "statut": s.statut, "cree_le": s.cree_le, "action": s.action,
+                     "action_libelle": ACTIONS_SIGNALEMENT.get(s.action or "", s.action), "reponse": s.reponse,
+                     "traite_par": noms.get(s.traite_par), "traite_le": s.traite_le}
+                    for s in db.scalars(select(Signalement).where(Signalement.entree_id == eid).order_by(Signalement.id))]
     return {"id": e.id, "lancement_id": e.lancement_id, "ligne": e.ligne, "numero": masquer(db, e.numero, u), "statut": e.statut,
             "donnees": e.donnees, "contexte": e.contexte, "attribuee_a": e.attribuee_a, "nb_tentatives": e.nb_tentatives,
             "rappel_a": e.rappel_a, "questionnaire": version.definition if version else None, "controles": controles,
+            "signalements": signalements,
             "tentatives": [{"agent": nom, "debut": t.debut, "fin": t.fin, "issue": t.issue, "note": t.note,
-                            "signalee": t.signalee, "motif_signalement": t.motif_signalement} for t, nom in tentatives],
+                            "signalee": t.signalee, "motif_signalement": t.motif_signalement,
+                            "vue_par": noms.get(t.vue_par), "vue_le": t.vue_le} for t, nom in tentatives],
             "reponses": [{"question": r.question, "valeur": r.valeur, "commentaire": r.commentaire, "precision": r.precision,
                           "commentaires_choix": r.commentaires_choix or {},
                           "ancienne_valeur": r.ancienne_valeur, "motif_correction": r.motif_correction}
