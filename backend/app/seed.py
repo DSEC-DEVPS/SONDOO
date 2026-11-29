@@ -149,7 +149,8 @@ def assurer_droits(db: Session) -> None:
             db.add(Profil(code=f, libelle=LIBELLES_FAMILLES[f], famille=f, systeme=True))
     db.flush()
     p = db.get(ParametreGlobal, "_permissions_connues")
-    connues = set(p.valeur) if p else set()
+    # Aucune permission enregistrée (installation neuve, ou tables recréées) : tout est à donner
+    connues = set(p.valeur) if p and db.scalar(select(ProfilPermission).limit(1)) else set()
     nouvelles = [c for c in CODES if c not in connues]
     if nouvelles:
         accordees = {(x.profil, x.permission) for x in db.scalars(select(ProfilPermission))}
@@ -160,7 +161,7 @@ def assurer_droits(db: Session) -> None:
         if p is None:
             db.add(ParametreGlobal(cle="_permissions_connues", valeur=sorted(CODES)))
         else:
-            p.valeur = sorted(set(p.valeur) | set(CODES))
+            p.valeur = sorted(connues | set(CODES))
     for u in db.scalars(select(Utilisateur).where(Utilisateur.profil.is_(None))):
         u.profil = u.role
     db.commit()
