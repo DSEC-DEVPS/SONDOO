@@ -22,6 +22,7 @@ from ..models import (
 )
 from ..security import PILOTAGE, SUIVI, VOIT_NUMEROS, exiger
 from ..services import constitution as cons
+from ..services import modeles as mod
 from ..services import surveillance
 from ..services.audit import journaliser
 
@@ -68,16 +69,8 @@ class LancementIn(BaseModel):
     campagne_id: int
     date_reference: date | None = None
     forcer: bool = False
-    capacite: int | None = None  # chaud, SVI : capacité de ce jour seulement (5.6)
-    volume: int | None = None  # OE : volume du lancement
-
-
-def date_par_defaut(type_campagne: str) -> date:
-    """J-1, ou le lundi de la semaine précédente pour l'OE (A-05)."""
-    aujourdhui = date.today()
-    if type_campagne == "oe":
-        return aujourdhui - timedelta(days=aujourdhui.weekday() + 7)
-    return aujourdhui - timedelta(days=1)
+    capacite: int | None = None  # modèles avec capacité : capacité de ce jour seulement (5.6)
+    volume: int | None = None  # modèles à volume choisi : volume du lancement
 
 
 @router.post("")
@@ -85,7 +78,10 @@ def creer(data: LancementIn, db: Session = Depends(get_db), u: Utilisateur = Dep
     c = db.get(Campagne, data.campagne_id)
     if c is None:
         raise HTTPException(404, "Campagne introuvable.")
-    jour = data.date_reference or date_par_defaut(c.type)
+    definition = mod.definition_ou_none(db, c)
+    if definition is None:
+        raise HTTPException(409, f"La campagne {c.nom} n'a pas de modèle publié.")
+    jour = data.date_reference or mod.date_par_defaut(definition)
     if data.capacite is not None and data.capacite <= 0 or data.volume is not None and data.volume <= 0:
         raise HTTPException(400, "La capacité et le volume doivent être positifs.")
     try:
@@ -100,7 +96,8 @@ def creer(data: LancementIn, db: Session = Depends(get_db), u: Utilisateur = Dep
 def detail(lid: int, db: Session = Depends(get_db), _=Depends(exiger(*SUIVI))):
     l = _lancement(db, lid)
     return {**_l(db, l), "grille": cons.grille(db, l), "erreurs_grille": cons.erreurs_grille(db, l) if l.statut == "calcule" else [],
-            "capacite": cons.capacite(l), "instantane": l.instantane}
+            "capacite": cons.capacite(db, l), "instantane": l.instantane,
+            "capacites": mod.capacites(cons.definition_lancement(db, l))}
 
 
 class Ajustement(BaseModel):

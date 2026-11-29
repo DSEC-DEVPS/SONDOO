@@ -5,14 +5,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
+from .modeles_systeme import MODELES_SYSTEME, SOURCES_SYSTEME
 from .models import (
     CalculetteLigne,
     Campagne,
     CorrespondanceLigne,
     Equipe,
+    ModeleCampagne,
+    ModeleVersion,
     ParametreQuota,
     Questionnaire,
     QuestionnaireVersion,
+    TypeSource,
     Utilisateur,
 )
 from .security import hacher
@@ -120,7 +124,37 @@ def initialiser(db: Session) -> None:
     if not db.scalar(select(Utilisateur).limit(1)):
         _socle(db, s)
     admin = db.scalar(select(Utilisateur).where(Utilisateur.role == "admin").limit(1))
+    assurer_catalogue(db)
     completer(db, admin.id if admin else None)
+    assurer_modeles(db, admin.id if admin else None)
+
+
+def assurer_catalogue(db: Session) -> None:
+    """Sources du système dans le catalogue (sans toucher aux libellés modifiés dans l'écran de paramétrage)."""
+    connus = set(db.scalars(select(TypeSource.code)))
+    for src in SOURCES_SYSTEME:
+        if src["code"] not in connus:
+            db.add(TypeSource(systeme=True, actif=True, **src))
+    db.commit()
+
+
+def assurer_modeles(db: Session, auteur: int | None) -> None:
+    """Modèles livrés (version 1 publiée), puis rattachement des campagnes existantes à leur modèle d'origine."""
+    par_code = {m.code: m for m in db.scalars(select(ModeleCampagne))}
+    for m in MODELES_SYSTEME:
+        if m["code"] in par_code:
+            continue
+        modele = ModeleCampagne(code=m["code"], nom=m["nom"], description=m["description"], systeme=True, cree_par=auteur)
+        db.add(modele)
+        db.flush()
+        db.add(ModeleVersion(modele_id=modele.id, numero=1, statut="publie", definition=m["definition"],
+                             commentaire="Version livrée avec SONDOO", cree_par=auteur, publiee_par=auteur,
+                             publiee_le=datetime.now()))
+        par_code[m["code"]] = modele
+    for c in db.scalars(select(Campagne).where(Campagne.modele_id.is_(None))):
+        if c.type in par_code:
+            c.modele_id = par_code[c.type].id
+    db.commit()
 
 
 def _socle(db: Session, s) -> None:

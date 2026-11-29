@@ -151,39 +151,42 @@ ABANDON = "ABANDON"
 AVEC_SORTIE = "AVEC SORTIE"
 
 
-def quotas_svi(echantillons: dict[str, int], effectifs_globale: dict[str, int], effectif_abandon: int,
-               effectif_avec_sortie: int, capacite: int, plancher_abandon: int,
-               plancher_avec_sortie: int) -> list[LigneQuota]:
-    """Réserve ABANDON et AVEC SORTIE (avec plancher), puis répartit le reste entre les services GLOBALE."""
+def quotas_planchers(echantillons: dict[str, int], effectifs_globale: dict[str, int], effectifs_planchers: dict[str, int],
+                     capacite: int, planchers: dict[str, int]) -> list[LigneQuota]:
+    """Réserve d'abord les lignes à plancher (au prorata du brut, au moins leur plancher), puis répartit le reste
+    entre les lignes de la calculette. Au SVI : ABANDON et AVEC SORTIE, puis les services GLOBALE (5.9)."""
     total_e = sum(echantillons.values())
     reste = capacite - total_e
     if reste < 0:
         raise ErreurQuota(f"La capacité ({capacite}) ne couvre pas les échantillons ({total_e}).")
-    total_brut = sum(effectifs_globale.values()) + effectif_abandon + effectif_avec_sortie
-    p_ab = effectif_abandon / total_brut if total_brut else 0.0
-    p_as = effectif_avec_sortie / total_brut if total_brut else 0.0
-    q_ab = max(reste * p_ab, plancher_abandon)
-    q_as = max(reste * p_as, plancher_avec_sortie)
-    q_ab_i, q_as_i = int(math.floor(q_ab + 0.5)), int(math.floor(q_as + 0.5))
-    reste_globale = reste - q_ab_i - q_as_i
+    total_brut = sum(effectifs_globale.values()) + sum(effectifs_planchers.values())
+    parts = {k: n / total_brut if total_brut else 0.0 for k, n in effectifs_planchers.items()}
+    reserves = {k: int(math.floor(max(reste * parts[k], planchers.get(k) or 0) + 0.5)) for k in effectifs_planchers}
+    total_reserve = sum(reserves.values())
+    reste_globale = reste - total_reserve
     total_globale = sum(effectifs_globale.values())
     reels = {}
     for s, e in echantillons.items():
         p_s = effectifs_globale.get(s, 0) / total_globale if total_globale else 0.0
         reels[s] = e + reste_globale * p_s
-    services = plus_forts_restes(reels, capacite - q_ab_i - q_as_i)
-    quotas = {ABANDON: q_ab_i, AVEC_SORTIE: q_as_i, **services}
-    dispo = {ABANDON: effectif_abandon, AVEC_SORTIE: effectif_avec_sortie, **effectifs_globale}
+    services = plus_forts_restes(reels, capacite - total_reserve)
+    quotas = {**reserves, **services}
+    dispo = {**effectifs_planchers, **effectifs_globale}
     poids = {s: float(effectifs_globale.get(s, 0)) for s in echantillons}
-    quotas = plafonner(quotas, dispo, poids=poids, fixes={ABANDON, AVEC_SORTIE})
-    lignes = [
-        LigneQuota(ABANDON, 0, effectif_abandon, quotas[ABANDON], detail={"part_brut": p_ab}),
-        LigneQuota(AVEC_SORTIE, 0, effectif_avec_sortie, quotas[AVEC_SORTIE], detail={"part_brut": p_as}),
-    ]
+    quotas = plafonner(quotas, dispo, poids=poids, fixes=set(effectifs_planchers))
+    lignes = [LigneQuota(k, 0, n, quotas[k], detail={"part_brut": parts[k]}) for k, n in effectifs_planchers.items()]
     for s, e in echantillons.items():
         lignes.append(LigneQuota(s, e, effectifs_globale.get(s, 0), quotas[s],
                                  detail={"part_brut": effectifs_globale.get(s, 0) / total_globale if total_globale else 0}))
     return lignes
+
+
+def quotas_svi(echantillons: dict[str, int], effectifs_globale: dict[str, int], effectif_abandon: int,
+               effectif_avec_sortie: int, capacite: int, plancher_abandon: int,
+               plancher_avec_sortie: int) -> list[LigneQuota]:
+    """Réserve ABANDON et AVEC SORTIE (avec plancher), puis répartit le reste entre les services GLOBALE."""
+    return quotas_planchers(echantillons, effectifs_globale, {ABANDON: effectif_abandon, AVEC_SORTIE: effectif_avec_sortie},
+                            capacite, {ABANDON: plancher_abandon, AVEC_SORTIE: plancher_avec_sortie})
 
 
 def classer_svi(dim1: str | None, dim2: str | None) -> str:

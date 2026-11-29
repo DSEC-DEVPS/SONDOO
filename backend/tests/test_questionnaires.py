@@ -4,7 +4,9 @@ from sqlalchemy import select
 from app.engine.questionnaire import AUTRE, questions_manquantes, questions_visibles, valider_definition
 from app.models import Campagne, Questionnaire, QuestionnaireVersion
 from app.seed_questionnaires import CHAUD, DIMELO, QUESTIONNAIRES, _svi
-from app.services.constitution import base_de_ligne, version_publiee
+from app.engine.pipeline import base_de_ligne
+from app.modeles_systeme import FROID, SVI
+from app.services.constitution import version_publiee
 
 from .conftest import connecter
 
@@ -47,9 +49,10 @@ def test_autre_exige_une_precision():
 
 
 def test_base_svi():
-    assert base_de_ligne("svi", "ABANDON") == "ABANDON"
-    assert base_de_ligne("svi", "7400") == "GLOBALE"
-    assert base_de_ligne("froid", "EXPERT_N3") is None
+    # La base d'une ligne vient du modèle de la campagne (SVI : ABANDON, AVEC SORTIE, GLOBALE ; froid : aucune)
+    assert base_de_ligne(SVI, "ABANDON") == "ABANDON"
+    assert base_de_ligne(SVI, "7400") == "GLOBALE"
+    assert base_de_ligne(FROID, "EXPERT_N3") is None
 
 
 def test_version_par_base(client, db):

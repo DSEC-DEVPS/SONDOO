@@ -21,7 +21,7 @@ from ..models import (
 )
 from .audit import parametre
 from .file_appel import SERVABLES, dans_heures_appel
-from .selection import completude
+from . import modeles as mod
 
 CONTACT = ("sondee", "refus", "hors_cible")
 FINAUX_UTILES = tuple(s for s in STATUTS_FINAUX if s != "annulee")
@@ -194,8 +194,12 @@ def calculer_alertes(db: Session, now: datetime | None = None) -> dict:
     # Données manquantes : rien de chargé pour la veille à 9 h
     if now.hour >= p.get("heure_donnees_manquantes", 9):
         hier = now.date() - timedelta(days=1)
-        for c in db.scalars(select(Campagne).where(Campagne.actif.is_(True), Campagne.type != "oe")):
-            if completude(db, c.type, hier):
+        for c in db.scalars(select(Campagne).where(Campagne.actif.is_(True))):
+            definition = mod.definition_ou_none(db, c)
+            # Les modèles à volume choisi (OE) ne se lancent pas chaque jour
+            if definition is None or not mod.capacites(definition)["preparation_auto"]:
+                continue
+            if mod.completude(db, definition, hier):
                 col.ajouter(f"donnees:{c.id}:{hier:%Y%m%d}", "donnees_manquantes",
                             f"Campagne {c.nom} : aucune donnée chargée pour la veille ({hier:%d/%m/%Y}).",
                             ["gestionnaire", "responsable"], niveau="danger")

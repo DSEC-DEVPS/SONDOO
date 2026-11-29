@@ -118,7 +118,7 @@ class ImportLot(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     nom_fichier: Mapped[str] = mapped_column(String(255))
     empreinte: Mapped[str] = mapped_column(String(64), unique=True)
-    type_source: Mapped[str | None] = mapped_column(String(20))
+    type_source: Mapped[str | None] = mapped_column(String(30))
     origine: Mapped[str] = mapped_column(String(20))  # dossier | televersement
     statut: Mapped[str] = mapped_column(String(20))  # charge | rejete
     charge_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
@@ -207,6 +207,43 @@ class SrcSviAppel(_SourceMixin, Base):
     date_debut: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
 
+class TypeSource(Base):
+    """Catalogue des sources (3.2) : les 6 sources du système et les sources déclarées sans code.
+
+    `colonnes` : [{"cle", "libelle", "type"}] avec type texte | date | nombre | numero. Pour une source du système,
+    les clés sont les colonnes de sa table et les libellés restent modifiables par `CorrespondanceColonne`.
+    """
+
+    __tablename__ = "type_source"
+    code: Mapped[str] = mapped_column(String(30), primary_key=True)
+    nom: Mapped[str] = mapped_column(String(120), unique=True)
+    description: Mapped[str | None] = mapped_column(String(500))
+    systeme: Mapped[bool] = mapped_column(Boolean, default=False)
+    actif: Mapped[bool] = mapped_column(Boolean, default=True)
+    colonnes: Mapped[list] = mapped_column(JSON, default=list)
+    colonne_numero: Mapped[str | None] = mapped_column(String(60))
+    # Date de référence d'une ligne : la première de ces colonnes qui est renseignée
+    colonnes_date: Mapped[list] = mapped_column(JSON, default=list)
+    # Libellés d'en-têtes qui suffisent à reconnaître le fichier
+    signature: Mapped[list] = mapped_column(JSON, default=list)
+    # Mots du nom de fichier qui départagent deux sources aux mêmes en-têtes (créations et clôtures)
+    mots_nom_fichier: Mapped[list] = mapped_column(JSON, default=list)
+    ordre: Mapped[int] = mapped_column(Integer, default=100)
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+    modifie_le: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class SrcGenerique(_SourceMixin, Base):
+    """Lignes des sources déclarées : numéro normalisé, date de référence et valeurs des colonnes déclarées."""
+
+    __tablename__ = "src_generique"
+    __table_args__ = (Index("ix_src_generique_type_date", "type_source", "date_ref"),)
+    type_source: Mapped[str] = mapped_column(ForeignKey("type_source.code"), index=True)
+    date_ref: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    valeurs: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 TABLES_SOURCES: dict[str, type[_SourceMixin]] = {
     "creation": SrcTicketCreation,
     "cloture": SrcTicketCloture,
@@ -220,11 +257,44 @@ TABLES_SOURCES: dict[str, type[_SourceMixin]] = {
 # --- Campagnes (module A) ----------------------------------------------------
 
 
+class ModeleCampagne(Base):
+    """Modèle de campagne : le déroulé d'un lancement (sources, filtres, découpage, dimensionnement…), versionné."""
+
+    __tablename__ = "modele_campagne"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    nom: Mapped[str] = mapped_column(String(120), unique=True)
+    description: Mapped[str | None] = mapped_column(String(1000))
+    systeme: Mapped[bool] = mapped_column(Boolean, default=False)  # livré avec SONDOO
+    actif: Mapped[bool] = mapped_column(Boolean, default=True)
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+
+
+class ModeleVersion(Base):
+    """brouillon → publie → archive. Un lancement garde la définition de la version en vigueur à son calcul."""
+
+    __tablename__ = "modele_version"
+    __table_args__ = (UniqueConstraint("modele_id", "numero"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    modele_id: Mapped[int] = mapped_column(ForeignKey("modele_campagne.id"), index=True)
+    numero: Mapped[int] = mapped_column(Integer)
+    statut: Mapped[str] = mapped_column(String(20), default="brouillon")
+    definition: Mapped[dict] = mapped_column(JSON, default=dict)
+    commentaire: Mapped[str | None] = mapped_column(String(500))
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+    publiee_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    publiee_le: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class Campagne(Base):
     __tablename__ = "campagne"
     id: Mapped[int] = mapped_column(primary_key=True)
     nom: Mapped[str] = mapped_column(String(100), unique=True)
-    type: Mapped[str] = mapped_column(String(10))
+    # Code du modèle d'origine (froid, chaud, svi, dimelo, oe…) : indicatif, aucun traitement n'en dépend
+    type: Mapped[str] = mapped_column(String(40))
+    modele_id: Mapped[int | None] = mapped_column(ForeignKey("modele_campagne.id"), index=True)
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
     delai_exclusion_jours: Mapped[int] = mapped_column(Integer, default=45)
     # Paramètres d'appel (7.3)
@@ -261,7 +331,8 @@ class ParametreQuota(Base):
     capacite: Mapped[int | None] = mapped_column(Integer)
     plancher_abandon: Mapped[int | None] = mapped_column(Integer)
     plancher_avec_sortie: Mapped[int | None] = mapped_column(Integer)
-    volume_oe: Mapped[int | None] = mapped_column(Integer)
+    volume_oe: Mapped[int | None] = mapped_column(Integer)  # volume par défaut des modèles « volume choisi »
+    planchers: Mapped[dict] = mapped_column(JSON, default=dict)  # ligne → plancher (stratégie avec planchers)
 
 
 class CorrespondanceLigne(Base):
