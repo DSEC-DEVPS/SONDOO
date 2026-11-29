@@ -25,10 +25,10 @@ def _colonnes(liste):
 SOURCES_SYSTEME = [
     {"code": "creation", "nom": "Créations de tickets (CRM)", "ordre": 1, "colonnes": _colonnes(_CRM),
      "colonnes_date": ["cree_le"], "signature": ["Numéro Appelant", "Groupe de traitement de l'agent"],
-     "mots_nom_fichier": ["crea", "créa"], "description": "Export des tickets créés, utilisé par le chaud, l'OE et le froid (FO)."},
+     "mots_nom_fichier": ["creation", "crea", "créa"], "description": "Export des tickets créés, utilisé par le chaud, l'OE et le froid (FO)."},
     {"code": "cloture", "nom": "Clôtures de tickets (CRM)", "ordre": 2, "colonnes": _colonnes(_CRM),
      "colonnes_date": ["modifie_le", "cree_le"], "signature": ["Numéro Appelant", "Groupe de traitement de l'agent"],
-     "mots_nom_fichier": ["clot", "clôt"], "description": "Export des tickets clôturés, utilisé par le froid."},
+     "mots_nom_fichier": ["cloture", "clot", "clôt"], "description": "Export des tickets clôturés, utilisé par le froid."},
     {"code": "digital", "nom": "Tickets digitaux (CRM)", "ordre": 3, "colonnes": _colonnes(_DIGITAL),
      "colonnes_date": ["cree_le"], "signature": ["ID Conversation", "Canal Social"]},
     {"code": "email", "nom": "Tickets e-mail (CRM)", "ordre": 4,

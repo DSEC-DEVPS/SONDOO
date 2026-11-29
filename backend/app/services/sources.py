@@ -11,7 +11,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
 from ..engine.numeros import ReglesNumero, normaliser
-from ..models import TABLES_SOURCES, CorrespondanceColonne, DejaSonde, ImportLot, NumeroPermanent
+from ..models import TABLES_SOURCES, CorrespondanceColonne, DejaSonde, ImportLot, NumeroPermanent, SrcGenerique, TypeSource
 from .audit import parametre
 
 # Colonne de table → libellé de l'export (valeurs initiales, modifiables dans l'écran de paramétrage)
@@ -44,14 +44,7 @@ COLONNES_DEFAUT["cloture"] = dict(COLONNES_DEFAUT["creation"])
 
 COLONNES_DATE = {"cree_le", "modifie_le", "created_at", "date_debut"}
 
-# Colonnes qui suffisent à reconnaître un export
-SIGNATURES = [
-    ("svi", {"INTERACTION_ID", "SOURCE_ADDRESS", "DIM_ATTRIBUTE_1"}),
-    ("dimelo", {"content_thread_id", "source_type"}),
-    ("email", {"ID de la conversation DIMELO", "Canal Social"}),
-    ("digital", {"ID Conversation", "Canal Social"}),
-    ("creation|cloture", {"Numéro Appelant", "Groupe de traitement de l'agent"}),
-]
+TYPES_COLONNE = ("texte", "date", "nombre", "numero")
 
 _SUFFIXE = re.compile(r"\s*\(Connecté (?:à|de)\)\s*\([^)]*\)\s*$", re.IGNORECASE)
 _ESPACES = re.compile(r"\s+")
@@ -84,22 +77,34 @@ def lire_fichier(nom: str, contenu: bytes) -> pd.DataFrame:
     return df
 
 
-def reconnaitre(nom: str, colonnes: list[str]) -> str:
+def catalogue(db: Session, actifs: bool = True) -> list[TypeSource]:
+    stmt = select(TypeSource).order_by(TypeSource.ordre, TypeSource.nom)
+    if actifs:
+        stmt = stmt.where(TypeSource.actif.is_(True))
+    return list(db.scalars(stmt))
+
+
+def reconnaitre(db: Session, nom: str, colonnes: list[str]) -> str:
+    """Source d'un fichier d'après ses en-têtes : la signature la plus précise l'emporte (une source déclarée qui
+    reprend les en-têtes du CRM et en ajoute passe donc avant les créations). À égalité, le nom du fichier départage."""
     courtes = {libelle_court(c) for c in colonnes}
-    for type_source, requis in SIGNATURES:
-        if all(libelle_court(r) in courtes for r in requis):
-            if type_source != "creation|cloture":
-                return type_source
-            n = nom.lower()
-            if "clot" in n or "clôt" in n:
-                return "cloture"
-            if "crea" in n or "créa" in n:
-                return "creation"
-            raise ErreurChargement(
-                "Créations et clôtures ont les mêmes en-têtes : le nom du fichier doit contenir « creation » ou "
-                "« cloture » (ou choisissez le type au chargement)."
-            )
-    raise ErreurChargement("Colonnes non reconnues : ce fichier ne correspond à aucun type d'export connu.")
+    candidates = [t for t in catalogue(db) if t.signature and all(libelle_court(x) in courtes for x in t.signature)]
+    if not candidates:
+        raise ErreurChargement("Colonnes non reconnues : ce fichier ne correspond à aucune source du catalogue.")
+    meilleure = max(len(t.signature) for t in candidates)
+    ex_aequo = [t for t in candidates if len(t.signature) == meilleure]
+    if len(ex_aequo) == 1:
+        return ex_aequo[0].code
+    n = nom.lower()
+    par_nom = [t for t in ex_aequo if any(m.lower() in n for m in t.mots_nom_fichier or [])]
+    if len(par_nom) == 1:
+        return par_nom[0].code
+    mots = " ou ".join(f"« {t.mots_nom_fichier[0]} »" for t in ex_aequo if t.mots_nom_fichier)
+    raise ErreurChargement(
+        f"{' et '.join(t.nom for t in ex_aequo)} ont les mêmes en-têtes : "
+        + (f"le nom du fichier doit contenir {mots} " if mots else "")
+        + "(ou choisissez le type au chargement)."
+    )
 
 
 def correspondances(db: Session, type_source: str) -> dict[str, str]:
@@ -155,9 +160,15 @@ def charger(db: Session, nom: str, contenu: bytes, origine: str, utilisateur_id:
     db.flush()
     try:
         df = lire_fichier(nom, contenu)
-        type_source = type_force or reconnaitre(nom, list(df.columns))
+        type_source = type_force or reconnaitre(db, nom, list(df.columns))
         lot.type_source = type_source
-        _inserer(db, lot, df, type_source)
+        if type_source in TABLES_SOURCES:
+            _inserer(db, lot, df, type_source)
+        else:
+            ts = db.get(TypeSource, type_source)
+            if ts is None or not ts.actif:
+                raise ErreurChargement("Source inconnue ou désactivée.")
+            _inserer_generique(db, lot, df, ts)
     except ErreurChargement as e:
         lot.statut, lot.erreurs = "rejete", str(e)
     except Exception as e:  # fichier illisible, colonnes inattendues…
@@ -226,6 +237,86 @@ def _inserer(db: Session, lot: ImportLot, df: pd.DataFrame, type_source: str) ->
     infos = []
     if manquantes:
         infos.append("Colonnes absentes de l'export : " + ", ".join(manquantes))
+    lot.erreurs = "\n".join(infos + erreurs) or None
+
+
+def _entetes(df: pd.DataFrame, libelles: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    """Colonne déclarée → en-tête du fichier (libellé exact, sinon sans le suffixe « (Connecté à) » ni la casse)."""
+    index_entetes = {libelle_court(c): c for c in df.columns}
+    entetes, manquantes = {}, []
+    for colonne, libelle in libelles.items():
+        entete = libelle if libelle in df.columns else index_entetes.get(libelle_court(libelle))
+        if entete is None:
+            manquantes.append(libelle)
+        else:
+            entetes[colonne] = entete
+    return entetes, manquantes
+
+
+def _inserer_generique(db: Session, lot: ImportLot, df: pd.DataFrame, ts: TypeSource) -> None:
+    """Source déclarée : mêmes règles que les sources du système (numéro normalisé, dates, empreinte de ligne)."""
+    entetes, manquantes = _entetes(df, {c["cle"]: c["libelle"] for c in ts.colonnes or []})
+    if ts.colonne_numero and ts.colonne_numero not in entetes:
+        libelle = next(c["libelle"] for c in ts.colonnes if c["cle"] == ts.colonne_numero)
+        raise ErreurChargement(f"Colonne du numéro introuvable : « {libelle} ».")
+    regles = ReglesNumero.depuis_parametres(parametre(db, "regles_numero"))
+    types = {c["cle"]: c.get("type", "texte") for c in ts.colonnes or []}
+    typees = set(entetes.values())
+    dates = {c: _dates(df[entetes[c]]) for c, t in types.items() if t == "date" and c in entetes}
+    lignes: dict[str, dict] = {}
+    erreurs: list[str] = []
+    rejetees = 0
+    for i, brut in enumerate(df.to_dict("records")):
+        valeurs = {k: _texte(v) for k, v in brut.items()}
+        if not any(valeurs.values()):
+            continue
+        for colonne, serie in dates.items():
+            if serie[i] is not None:
+                valeurs[entetes[colonne]] = serie[i].isoformat(sep=" ")
+        h = empreinte_ligne({"__source__": ts.code, **valeurs})
+        if h in lignes:
+            continue
+        declarees: dict = {}
+        for colonne, entete in entetes.items():
+            v = valeurs.get(entete)
+            if colonne in dates:
+                d = dates[colonne][i]
+                if v and d is None:
+                    rejetees += 1
+                    if len(erreurs) < 20:
+                        erreurs.append(f"Ligne {i + 2} : date illisible « {v} » ({entete}).")
+                declarees[colonne] = d.isoformat(sep=" ") if d else None
+            else:
+                declarees[colonne] = v
+        ligne = {"empreinte": h, "lot_id": lot.id, "type_source": ts.code, "valeurs": declarees,
+                 "autres": {k: v for k, v in valeurs.items() if k not in typees}}
+        if ts.colonne_numero:
+            ligne["numero_brut"] = declarees.get(ts.colonne_numero)
+            ligne["numero"], ligne["motif_rejet_numero"] = normaliser(ligne["numero_brut"], regles)
+        date_ref = None
+        for c in ts.colonnes_date or []:
+            if c in dates and dates[c][i] is not None:
+                date_ref = dates[c][i]
+                break
+        ligne["date_ref"] = date_ref
+        lignes[h] = ligne
+    lot.lignes_lues = len(df)
+    deja = set()
+    cles = list(lignes)
+    for i in range(0, len(cles), 2000):
+        deja.update(db.scalars(select(SrcGenerique.empreinte).where(SrcGenerique.empreinte.in_(cles[i:i + 2000]))))
+    nouvelles = [l for h, l in lignes.items() if h not in deja]
+    for i in range(0, len(nouvelles), 5000):
+        db.execute(insert(SrcGenerique), nouvelles[i:i + 5000])
+    lot.nouvelles = len(nouvelles)
+    lot.deja_presentes = len(df) - len(nouvelles)
+    lot.rejetees = rejetees
+    infos = []
+    if manquantes:
+        infos.append("Colonnes absentes de l'export : " + ", ".join(manquantes))
+    sans_date = sum(1 for l in nouvelles if l["date_ref"] is None)
+    if sans_date:
+        infos.append(f"{sans_date} lignes sans date de référence : elles ne seront retenues par aucun lancement.")
     lot.erreurs = "\n".join(infos + erreurs) or None
 
 

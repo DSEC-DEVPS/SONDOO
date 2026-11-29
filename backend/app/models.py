@@ -239,7 +239,7 @@ class SrcGenerique(_SourceMixin, Base):
 
     __tablename__ = "src_generique"
     __table_args__ = (Index("ix_src_generique_type_date", "type_source", "date_ref"),)
-    type_source: Mapped[str] = mapped_column(ForeignKey("type_source.code"), index=True)
+    type_source: Mapped[str] = mapped_column(ForeignKey("type_source.code"))  # index composé avec date_ref
     date_ref: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     valeurs: Mapped[dict] = mapped_column(JSON, default=dict)
 

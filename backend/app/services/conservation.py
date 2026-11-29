@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 
 from ..models import (
     TABLES_SOURCES,
+    SrcGenerique,
+    TypeSource,
     Alerte,
     Campagne,
     Candidat,
@@ -132,6 +134,18 @@ def exporter(db: Session, campagnes: list[int], debut: date, fin: date, mode: st
             contenu, n = fichiers.classeur({type_: (cols, [_ligne_objet(s, cols) for s in lignes])})
             z.writestr(f"sources/source_{type_}.xlsx", contenu)
             attendu[f"source:{type_}"], ecrit[f"source:{type_}"] = len(lignes), n[type_]
+        # Sources déclarées : une colonne par colonne déclarée, sous son libellé
+        for ts in db.scalars(select(TypeSource).where(TypeSource.systeme.is_(False)).order_by(TypeSource.code)):
+            cles = [c["cle"] for c in ts.colonnes or []]
+            entetes = ["id", "lot_id", "numero", "motif_rejet_numero", "date_ref", *[c["libelle"] for c in ts.colonnes or []]]
+            lignes = list(db.scalars(select(SrcGenerique).where(SrcGenerique.type_source == ts.code, SrcGenerique.date_ref >= b0,
+                                                                SrcGenerique.date_ref < b1).order_by(SrcGenerique.id)))
+            rangs = [[o.id, o.lot_id, o.numero, o.motif_rejet_numero, o.date_ref, *[(o.valeurs or {}).get(k) for k in cles]]
+                     for o in lignes]
+            feuille = ts.code[:31]
+            contenu, n = fichiers.classeur({feuille: (entetes, rangs)})
+            z.writestr(f"sources/source_{ts.code}.xlsx", contenu)
+            attendu[f"source:{ts.code}"], ecrit[f"source:{ts.code}"] = len(lignes), n[feuille]
 
     ecarts = {k: (attendu[k], ecrit.get(k)) for k in attendu if attendu[k] != ecrit.get(k)}
     details = {"campagnes": [noms[c] for c in campagnes], "debut": debut.isoformat(), "fin": fin.isoformat(), "mode": mode,
@@ -188,5 +202,6 @@ def _supprimer(db: Session, lancements: list[Lancement], campagnes: list[int], d
         for type_, table in TABLES_SOURCES.items():
             colonne = getattr(table, COLONNES_DATE_SOURCE[type_])
             db.execute(delete(table).where(colonne >= b0, colonne < b1))
+        db.execute(delete(SrcGenerique).where(SrcGenerique.date_ref >= b0, SrcGenerique.date_ref < b1))
     db.commit()
     return {"deja_sonde_gardes": gardes_ds, "delai_exclusion_max": delai_max}
