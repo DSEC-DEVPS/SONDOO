@@ -16,6 +16,8 @@ from ..services.audit import journaliser
 
 router = APIRouter(prefix="/api/droits", tags=["droits"])
 gestion = permission("admin.droits")
+# La matrice elle-même reste à l'administrateur : ce droit ne se donne à aucun autre profil ni compte
+RESERVEES_ADMIN = {"admin.droits"}
 
 
 def _profils(db: Session) -> list[Profil]:
@@ -79,6 +81,8 @@ def accorder(code: str, perm: str, data: Accord, db: Session = Depends(get_db), 
     _profil(db, code)
     if perm not in CODES:
         raise HTTPException(404, "Permission inconnue.")
+    if perm in RESERVEES_ADMIN and data.accorde:
+        raise HTTPException(400, "La matrice des droits reste réservée à l'administrateur.")
     if _accorder(db, code, [perm], data.accorde):
         journaliser(db, u.id, "droits.matrice", f"profil:{code}/permission:{perm}", apres={"accorde": data.accorde})
     db.commit()
@@ -91,7 +95,8 @@ def accorder_module(code: str, module: str, data: Accord, db: Session = Depends(
     _profil(db, code)
     if module not in MODULES:
         raise HTTPException(404, "Module inconnu.")
-    changees = _accorder(db, code, [c for c in CODES if module_de(c) == module], data.accorde)
+    changees = _accorder(db, code, [c for c in CODES if module_de(c) == module
+                                    and not (data.accorde and c in RESERVEES_ADMIN)], data.accorde)
     if changees:
         journaliser(db, u.id, "droits.matrice", f"profil:{code}/module:{module}",
                     apres={"accorde": data.accorde, "permissions": changees})
@@ -131,7 +136,7 @@ def creer_profil(data: ProfilIn, db: Session = Depends(get_db), u: Utilisateur =
             raise HTTPException(404, "Profil à copier inconnu.")
         codes = CODES if source.code == "admin" else list(db.scalars(select(ProfilPermission.permission).where(
             ProfilPermission.profil == source.code)))
-        _accorder(db, code, codes, True)
+        _accorder(db, code, [c for c in codes if c not in RESERVEES_ADMIN], True)
     journaliser(db, u.id, "droits.profil_creation", f"profil:{code}", apres=data.model_dump())
     db.commit()
     return {"code": code, "libelle": libelle, "famille": data.famille}
@@ -206,6 +211,8 @@ def deroger(uid: int, perm: str, data: DerogationIn, db: Session = Depends(get_d
         raise HTTPException(404, "Permission inconnue.")
     if data.effet not in ("autoriser", "refuser", "heriter"):
         raise HTTPException(400, "Effet inconnu.")
+    if perm in RESERVEES_ADMIN and data.effet == "autoriser":
+        raise HTTPException(400, "La matrice des droits reste réservée à l'administrateur.")
     if data.expire_le is not None and data.expire_le <= datetime.now():
         raise HTTPException(400, "La date de fin doit être dans le futur.")
     d = db.scalar(select(DerogationPermission).where(DerogationPermission.utilisateur_id == uid,

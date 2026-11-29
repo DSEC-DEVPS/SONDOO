@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..engine.numeros import formater_paires
-from ..engine.questionnaire import violations
+from ..engine.questionnaire import AUTRE, questions_manquantes, violations
 from ..services.file_appel import reponses_dict
 from ..models import (
     ISSUES_SANS_CONTACT,
@@ -23,7 +23,7 @@ from ..models import (
     Tentative,
     Utilisateur,
 )
-from ..security import permission
+from ..security import a as a_droit, permission
 from ..services import perimetre, surveillance
 from ..libelles import ACTIONS_SIGNALEMENT, ISSUES as ISSUES_LIB, MOTIFS_SIGNALEMENT, RAISONS_CONTROLE, STATUTS_CONTRE_APPEL, STATUTS_RELECTURE, statut_controle
 from ..services.audit import journaliser, parametre
@@ -244,6 +244,7 @@ def controles(type: str = "tous", statut: str = "a_traiter", agent_id: int | Non
         stmt = stmt.where(Controle.statut.in_(statut.split(",")))
     lignes = db.execute(stmt).all()
     noms = dict(db.execute(select(Utilisateur.id, Utilisateur.nom)).all())
+    voir = a_droit(db, u, "reporting.voir_numeros")
     dernieres = {}
     ids = [e.id for _, e in lignes]
     if ids:
@@ -260,7 +261,8 @@ def controles(type: str = "tous", statut: str = "a_traiter", agent_id: int | Non
                     "suivi": c.suivi, "controle_par": noms.get(c.controle_par), "controle_le": c.controle_le,
                     "cree_le": c.cree_le, "issue": t.issue if t else None,
                     "duree_s": (t.fin - t.debut).total_seconds() if t and t.fin else None, "statut_entree": e.statut,
-                    "numero": formater_paires(e.numero) if c.type == "contre_appel" else None})
+                    "numero": (formater_paires(e.numero) if voir else f"{e.numero[:2]} •• •• {e.numero[-2:]}")
+                    if c.type == "contre_appel" else None})
     return res
 
 
@@ -332,6 +334,9 @@ def demander_relecture(eid: int, db: Session = Depends(get_db), u: Utilisateur =
     e = db.get(Entree, eid)
     if e is None or e.statut != "sondee":
         raise HTTPException(409, "Seule une entrée sondée se relit.")
+    equipe = _equipe_ids(db, u)
+    if equipe is not None and _dernier_agent(db, eid) not in equipe:
+        raise HTTPException(403, "Cette entrée a été traitée par un agent d'une autre équipe.")
     if not db.scalar(select(Controle).where(Controle.entree_id == eid, Controle.type == "relecture")):
         db.add(Controle(entree_id=eid, agent_id=_dernier_agent(db, eid), type="relecture", raison="demande"))
         db.commit()
@@ -342,6 +347,7 @@ class Correction(BaseModel):
     valeur: Any = None
     precision: str | None = None
     commentaire: str | None = None
+    commentaires_choix: dict[str, str] | None = None
     motif: str
 
 
@@ -358,22 +364,33 @@ def corriger(eid: int, question: str, data: Correction, db: Session = Depends(ge
     equipe = _equipe_ids(db, u)
     if equipe is not None and agent not in equipe:
         raise HTTPException(403, "Cette entrée a été traitée par un agent d'une autre équipe.")
-    # Une correction ne peut pas créer de contradiction bloquante (mêmes règles que pour l'agent)
+    r = db.scalar(select(Reponse).where(Reponse.entree_id == eid, Reponse.question == question))
+    envoyes = data.model_fields_set
+    autre = data.valeur == AUTRE or (isinstance(data.valeur, list) and AUTRE in data.valeur)
+    precision = data.precision if "precision" in envoyes else (r.precision if r is not None and autre else None)
+    commentaire = data.commentaire if "commentaire" in envoyes else (r.commentaire if r is not None else None)
+    # Commentaires de réponse : ceux des réponses encore choisies, plus ceux envoyés avec la correction
+    choisies = set(data.valeur if isinstance(data.valeur, list) else [data.valeur])
+    choix = {k: v for k, v in ((r.commentaires_choix or {}) if r is not None else {}).items() if k in choisies}
+    choix.update({k: v.strip() for k, v in (data.commentaires_choix or {}).items() if k in choisies and isinstance(v, str) and v.strip()})
+    # Une correction ne crée ni contradiction bloquante ni réponse incomplète (mêmes règles que pour l'agent)
     version = db.get(QuestionnaireVersion, e.questionnaire_version_id) if e.questionnaire_version_id else None
     if version is not None:
         reps = reponses_dict(db, eid)
-        reps[question] = {**reps.get(question, {}), "valeur": data.valeur, "precision": data.precision}
-        bloquantes = [v for v in violations(version.definition, reps) if v["niveau"] == "bloquante"]
+        reps[question] = {"valeur": data.valeur, "precision": precision, "commentaire": commentaire, "commentaires_choix": choix}
+        bloquantes = [v for v in violations(version.definition, reps, final=True) if v["niveau"] == "bloquante"]
         if bloquantes:
             raise HTTPException(400, "Correction incohérente : " + " ; ".join(v["message"].get("fr") or v["code"] for v in bloquantes))
-    r = db.scalar(select(Reponse).where(Reponse.entree_id == eid, Reponse.question == question))
+        if question in questions_manquantes(version.definition, reps):
+            raise HTTPException(400, "Cette réponse est incomplète : précisez « Autre » ou saisissez le commentaire qu'elle demande.")
     if r is None:
         r = Reponse(entree_id=eid, question=question, saisie_par=agent or u.id)
         db.add(r)
-    avant = {"valeur": r.valeur, "precision": r.precision, "commentaire": r.commentaire}
+    avant = {"valeur": r.valeur, "precision": r.precision, "commentaire": r.commentaire,
+             "commentaires_choix": r.commentaires_choix}
     if r.ancienne_valeur is None:  # on garde la valeur saisie par l'agent, même après plusieurs corrections
         r.ancienne_valeur = avant
-    r.valeur, r.precision, r.commentaire = data.valeur, data.precision, data.commentaire
+    r.valeur, r.precision, r.commentaire, r.commentaires_choix = data.valeur, precision, commentaire, choix or None
     r.corrigee_par, r.motif_correction = u.id, data.motif.strip()
     c = db.scalar(select(Controle).where(Controle.entree_id == eid, Controle.type == "relecture"))
     if c is None:
@@ -385,7 +402,7 @@ def corriger(eid: int, question: str, data: Correction, db: Session = Depends(ge
         c.controle_par, c.controle_le = u.id, datetime.now()
     c.statut = "corrige"
     journaliser(db, u.id, "reponse.correction", f"entree:{eid}/question:{question}", avant=avant,
-                apres={"valeur": data.valeur, "precision": data.precision, "commentaire": data.commentaire},
+                apres={"valeur": data.valeur, "precision": precision, "commentaire": commentaire, "commentaires_choix": choix},
                 commentaire=data.motif)
     db.commit()
     return {"ok": True}

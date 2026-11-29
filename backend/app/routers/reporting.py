@@ -181,8 +181,10 @@ def clients(statut: str = "ouvert", db: Session = Depends(get_db), u: Utilisateu
     if statut != "tous":
         stmt = stmt.where(SuiviClient.statut == statut)
     noms = {c.id: c.nom for c in db.scalars(select(Campagne))}
+    voir = a_droit(db, u, "reporting.voir_numeros")
     return [{"id": s.id, "entree_id": e.id, "campagne": noms[l.campagne_id], "ligne": e.ligne, "motif": s.motif,
-             "donnees": e.donnees, "numero": e.numero, "date": s.cree_le, "statut": s.statut, "action": s.action}
+             "donnees": e.donnees, "numero": e.numero if voir else f"{e.numero[:2]} •• •• {e.numero[-2:]}",
+             "date": s.cree_le, "statut": s.statut, "action": s.action}
             for s, e, l in db.execute(stmt)]
 
 
@@ -195,6 +197,9 @@ def traiter_client(sid: int, data: Action, db: Session = Depends(get_db), u: Uti
     s = db.get(SuiviClient, sid)
     if s is None:
         raise HTTPException(404, "Introuvable.")
+    visibles = perimetre.lancements_visibles(db, u)
+    if visibles is not None and db.get(Entree, s.entree_id).lancement_id not in visibles:
+        raise HTTPException(403, "Ce client relève d'un lancement hors de votre site.")
     if not data.action.strip():
         raise HTTPException(400, "Indiquez l'action menée.")
     s.statut, s.action, s.traite_par, s.traite_le = "traite", data.action.strip(), u.id, datetime.now()

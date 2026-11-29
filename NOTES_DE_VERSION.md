@@ -1,0 +1,166 @@
+# SONDOO – Notes de version : évolutions de novembre 2026
+
+Livraison unique regroupant sept chantiers, faite sur le code reçu (`SONDOO.zip`).
+Migrations : **0005 à 0008**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
+Sauvegardez la base avant de mettre à jour.
+
+Vérifications faites :
+- **Tests automatiques** : 120 tests passent, contre 63 au départ.
+- **Migrations sur MariaDB 10.11** :
+  - la base de départ est au schéma reçu (0004), avec un lancement validé par l'ancien code ;
+  - les migrations ont été appliquées, annulées, puis réappliquées ;
+  - après migration, le lancement est relisible et son rejeu est identique ;
+  - `alembic check` confirme que le schéma correspond exactement aux modèles.
+- **Captures d'écran** : chaque écran ajouté ou modifié a été capturé.
+
+---
+
+## Livraison 1 – Adminer
+
+Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'est joignable que depuis le poste qui fait tourner Docker. Le mode d'emploi est dans le README.
+
+---
+
+## Chantier 1 – Sources déclarables et modèles de campagne
+
+**Pourquoi.** Ajouter une campagne (Max It, par exemple) demandait jusqu'ici d'écrire du code.
+
+**Ce qui change**
+- **Sources déclarables** (écran « Données sources ») :
+  - on déclare une source avec son nom, les mots de son nom de fichier, ses colonnes, sa colonne de date et sa clé ;
+  - un fichier est reconnu par sa signature de colonnes ; la signature la plus précise l'emporte, puis le nom de fichier départage ;
+  - les données arrivent dans une table générique, avec le même chargement idempotent que les sources historiques ;
+  - elles sont comprises dans les exports et la purge de conservation.
+- **Modèles de campagne** (écran « Modèles de campagne ») :
+  - un modèle décrit un déroulé en 7 étapes : sources et fenêtre, jointure, champs calculés, découpage en lignes de quota, filtres, données gardées, dimensionnement ;
+  - le découpage se fait par table de correspondance ou par règles ordonnées. Le dimensionnement suit l'une de ces stratégies : échantillon, capacité au prorata, planchers puis capacité, tous les éligibles, volume choisi ;
+  - les versions passent par brouillon, publié et archivé. Un « aperçu à blanc » montre ce que donnerait un lancement sur les données chargées, et un mode JSON avancé reste disponible.
+- **Campagnes historiques** : les cinq campagnes (À froid, À chaud, SVI, Dimelo, OE) sont devenues des **modèles système**. Leurs réglages restent dans la fiche de campagne.
+- **Rejeu** : chaque lancement garde une copie du modèle utilisé. Le rejeu reste donc identique même si le modèle change ensuite.
+
+**Non-régression.** Une copie figée de l'ancien moteur (`tests/reference/ancien_moteur.py`) est comparée au nouveau moteur pour chaque campagne. Les candidats retenus, les rejets par motif et les grilles sont identiques. Seule différence : l'ancien code ne triait pas les retenus, donc la comparaison se fait sur des listes triées.
+
+**Exemple Max It.** Lancez `python scripts/exemple_max_it.py`. Le script crée la source, le modèle, la campagne et le questionnaire, uniquement par configuration.
+
+**Hypothèses**
+- Max It est **fictif**, faute d'éléments métier : colonnes, découpage par canal et questions sont inventés.
+- La calculette COPC reste propre aux modèles qui en déclarent une (À froid, À chaud, SVI).
+
+**Performances mesurées**
+- Chargement de 200 000 lignes d'une source déclarée : 29 s.
+- Calcul d'un lancement sur ces données : 19 s.
+
+---
+
+## Chantier 2 – Sites, assignation des lancements et matrice des droits
+
+**Sites** (Administration → Sites)
+- **Rôles des sites** :
+  - le **site à vision globale** voit et gère toutes les campagnes ;
+  - un **site ordinaire** gère ses propres campagnes ;
+  - le **site exécutant par défaut** (« Appel sortant », par exemple) reçoit les lancements validés.
+- **Exception par campagne** : la fiche de campagne peut désigner un autre site exécutant.
+- **Réassignation** : depuis la page du lancement, le gestionnaire choisit le site exécutant et une ou plusieurs de ses équipes. Un site peut exécuter autant de lancements qu'on lui en confie.
+- **Suivi** : le site gestionnaire suit ses lancements en temps réel, y compris les agents du site exécutant, sans les gérer.
+- **Effets de bord traités** :
+  - à une réassignation, les entrées réservées par des agents qui ne traitent plus le lancement retournent dans la file, et leur tentative ouverte est close et tracée ;
+  - quand un agent change d'équipe ou de site, ses réservations sont libérées ;
+  - une équipe appartient à un seul site ;
+  - un site ne peut pas être désactivé tant qu'il porte des campagnes, des lancements ouverts ou des comptes ;
+  - il y a toujours exactement un site exécutant par défaut et au moins un site à vision globale.
+
+**Matrice des droits** (Administration → Droits), à la manière de QUALITUS
+- **Permissions** : des permissions `module.action` regroupées en modules.
+- **Profils** : 6 profils système, qui reproduisent **exactement** les droits d'avant (contrôlé route par route par `tests/reference/droits_par_route.json`), et des profils personnalisés, créés par copie.
+- **Droits par utilisateur** : chaque permission peut être héritée du profil, autorisée ou refusée. Une dérogation peut avoir une date d'expiration et un motif, par exemple pour un intérim.
+- **Qui modifie** : seul l'administrateur modifie la matrice. Le profil d'un compte doit être de la même famille que son rôle.
+- **Nouvelles permissions** : celles qu'apportent les chantiers suivants sont accordées une seule fois aux profils système par défaut. Elles restent ensuite modifiables dans la matrice.
+
+**Mise à jour d'une base existante.** Un site « Siège » (vision globale et exécutant par défaut) est créé, et tout ce qui existait lui est rattaché. Rien ne change pour les utilisateurs tant que l'administrateur ne crée pas d'autres sites.
+
+---
+
+## Chantier 3 – Moteur de questionnaires
+
+- **Règles de cohérence** (onglet « Règles de cohérence » de l'éditeur) :
+  - une règle se lit « si … alors … » ;
+  - une règle **bloquante** désactive « Sondé » tant que les réponses se contredisent. Le serveur refuse aussi l'issue ;
+  - un **avertissement** demande à l'agent une justification d'au moins 5 caractères. La justification est gardée avec le sondage, qui part en relecture avec la raison « Incohérence justifiée par l'agent » ;
+  - une règle ne s'applique que lorsque toutes ses questions sont visibles et répondues ;
+  - le serveur revérifie les règles à l'issue, quoi que le poste ait affiché ;
+  - une correction du superviseur ne peut pas créer de contradiction bloquante.
+- **Détection des contradictions** dans l'éditeur :
+  - elle signale les réponses rendues impossibles, les règles qui ne se déclenchent jamais et les règles toujours violées ;
+  - une contradiction qui empêche de terminer le questionnaire **bloque la publication** ;
+  - les questions de texte libre ou de date ne sont pas analysables : elles sont seulement vérifiées pendant la saisie.
+- **Prévisualisation** : elle applique les règles comme le poste agent, ce qui permet d'essayer une règle avant de la publier.
+- **Commentaires** :
+  - un commentaire facultatif est proposé sur **toutes** les questions, sauf le texte libre ;
+  - une **réponse** peut appeler un commentaire facultatif, demandé ou obligatoire, avec une invite en français et en bambara. Un commentaire « obligatoire » bloque « Sondé » ; un commentaire « demandé » le rappelle sans bloquer.
+- **Nouvelle permission** : `questionnaires.regles_coherence`, accordée par défaut au responsable des campagnes. Sans elle, un brouillon se modifie, mais pas ses règles.
+- **Exemples « à valider métier »** :
+  - À chaud, OE et Dimelo : les exemples sont proposés dans un **brouillon v2** et ne sont jamais publiés d'office. Les versions publiées ne changent pas ;
+  - Max It (fictif) : les exemples sont publiés directement.
+- **Migration 0007** : `reponse.commentaires_choix` et la table `justification_coherence`.
+
+---
+
+## Chantier 4 – Export « Sondages complets »
+
+- **Contenu** : un fichier Excel, avec **uniquement les sondés**, une ligne par sondé et une feuille par questionnaire. Les versions successives d'un même questionnaire partagent une feuille.
+- **Colonnes** :
+  - le contexte : campagne, lancement, ligne de quota, numéro et données du ticket ;
+  - le déroulé : date du sondage, agent sondeur, appels passés, historique des appels avec les alertes, durée, région, langue et version du questionnaire ;
+  - une colonne par question (libellé de la question en en-tête, libellés des réponses), plus la précision « Autre », le commentaire de la question et le commentaire de la réponse ;
+  - les corrections du superviseur : la valeur saisie par l'agent et le motif ;
+  - les justifications de cohérence, la relecture et le contre-appel.
+  - Les colonnes facultatives n'apparaissent que si elles servent.
+- **Où le trouver** : page du lancement (bouton « Exporter les sondages complets ») et Reporting, où l'export suit les filtres.
+- **Droits** :
+  - nouvelle permission `reporting.sondages_complets`, accordée par défaut au gestionnaire, au responsable, au superviseur et au lecteur ;
+  - les numéros sont masqués pour qui n'a pas `reporting.voir_numeros` ;
+  - le périmètre du rôle et du site est appliqué ;
+  - chaque export est journalisé.
+
+---
+
+## Chantier 5 – Filtres du reporting en cascade
+
+- **Calcul des listes** : chaque liste est calculée sur les entrées terminées qui respectent les **autres** filtres choisis. Par exemple, la liste des conseillers ne montre que ceux des tickets du lancement choisi.
+- **Comptes** : chaque valeur affiche son nombre d'entrées. Les choix impossibles disparaissent.
+- **Agents proposés** : seulement ceux qui ont réellement traité des entrées du périmètre.
+- **Valeur déjà choisie** : elle reste dans sa liste même si elle ne donne plus rien, pour ne pas changer sous les yeux de l'utilisateur.
+
+---
+
+## Chantier 6 – Supervision clarifiée
+
+- **Vocabulaire unique**, le même à l'écran, dans les exports et dans le journal :
+  - relecture : Non relu, Conforme, Anomalie à traiter, Corrigé, Anomalie close ;
+  - contre-appel : À rappeler, Confirmé, Non confirmé, Client injoignable.
+- **Onglet Contrôles** : il réunit relectures et contre-appels, avec des compteurs cliquables par état et des filtres par type, état, agent, raison et lancement. Le tirage des contre-appels se fait au même endroit.
+- **Suite d'une anomalie** : on corrige une réponse (l'anomalie passe à « Corrigé », avec le motif), ou on clôt l'anomalie avec un commentaire obligatoire. L'anomalie relevée reste lisible à côté de sa suite. Les transitions impossibles sont refusées, par exemple noter un contrôle déjà clos.
+- **Signalements des agents** : ils sont séparés des alertes automatiques et se traitent depuis la fiche de l'entrée. Le formulaire demande la suite donnée (client rappelé, données corrigées, transmis au service, agent accompagné, classé sans suite) et ce qui a été fait. Le périmètre de l'équipe est contrôlé.
+- **Alertes sur les appels** (issue trop rapide, appel abandonné, entrée reprise par une autre équipe) : elles ont un onglet à part, avec « Marquer comme vue » et « Tout marquer comme vu ».
+- **Migration 0008** : suite d'une anomalie sur `controle`, marque « vue » sur `tentative`, suite donnée sur `signalement`.
+
+---
+
+## Chantier 7 – Vérification et livraison
+
+- Tous les tests ont été rejoués, les migrations testées sur MariaDB, et le code relu de façon indépendante.
+- **Corrections issues de la relecture**, chacune couverte par un test (`tests/test_relecture_independante.py`) :
+  - **comptes administrateur** : seul un administrateur crée, modifie ou déverrouille un compte administrateur ; personne ne change son propre rôle ou profil ; le droit de modifier la matrice ne se délègue à aucun profil ni compte ;
+  - **export « Sondages complets »** : les numéros cités dans les textes libres (commentaires, précisions, notes, justifications) sont masqués pour qui ne voit pas les numéros. Le masquage couvre aussi les numéros à 10 chiffres ;
+  - **cellules Excel et CSV** : un texte commençant par `=`, `+`, `-` ou `@` reste du texte et ne devient jamais une formule, dans tous les exports ;
+  - **périmètre** :
+    - « Mettre en relecture » et le traitement d'un client très insatisfait restent dans le périmètre de l'équipe ou du site ;
+    - les numéros des contre-appels et du suivi des clients sont masqués sans le droit `reporting.voir_numeros` ;
+    - les filtres du reporting ne révèlent pas le nom d'un lancement hors périmètre ;
+  - **règles de cohérence** : au moment de « Sondé », une question de « alors » laissée vide ne contourne plus une règle. Le poste et le serveur appliquent le même calcul. Une règle qui cite une réponse qui n'existe plus est signalée, et le code d'une règle est limité à 40 caractères ;
+  - **correction par le superviseur** :
+    - seuls les champs envoyés changent ;
+    - le commentaire d'une réponse qui n'est plus choisie est retiré ;
+    - une réponse corrigée doit rester complète (précision « Autre », commentaire obligatoire, saisissable depuis la fiche).
+- Le README a été mis à jour : mise à jour d'une installation existante, exemple Max It, fonctions ajoutées, points à reprendre avec le métier.
+- Le fichier `.env` n'est **pas** livré, car il contient vos secrets. Le modèle `.env.example` l'est, sans aucune valeur réelle.

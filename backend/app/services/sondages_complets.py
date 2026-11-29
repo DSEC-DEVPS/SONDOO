@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..engine.numeros import formater_paires
 from ..engine.questionnaire import AUTRE, questions as questions_de
 from ..libelles import ISSUES, RAISONS_CONTROLE, statut_controle
+from .reporting import anonymiser
 from ..models import (
     Campagne,
     Controle,
@@ -27,6 +28,7 @@ from ..models import (
 )
 
 CONTEXTE = ["Entrée", "Campagne", "Lancement", "Date du lancement", "Ligne de quota", "Numéro"]
+COL_NUMERO = CONTEXTE.index("Numéro")
 DEROULE = ["Sondé le", "Agent sondeur", "Appels passés", "Premier appel", "Durée de l'appel sondé (min)",
            "Historique des appels", "Région", "Langue", "Version du questionnaire"]
 CONTROLES = ["Justifications de cohérence", "Relecture", "Raison de la relecture", "Relu par", "Relu le",
@@ -195,6 +197,8 @@ def construire(db: Session, entrees: list[Entree], voir_numeros: bool) -> dict[s
                 noms.get(ca.controle_par) if ca and ca.controle_par else None,
                 ca.commentaire if ca else None,
             ]
+            if not voir_numeros:  # numéros cités dans les textes libres : masqués comme dans les verbatims
+                ligne = [anonymiser(v) if isinstance(v, str) and i != COL_NUMERO else v for i, v in enumerate(ligne)]
             lignes.append(ligne)
         q = questionnaires.get(qid)
         camp = campagnes.get(q.campagne_id) if q else None

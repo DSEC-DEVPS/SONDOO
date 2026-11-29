@@ -152,18 +152,25 @@ def _vide(v) -> bool:
     return v in (None, "", [])
 
 
-def violations(definition: dict, reponses: dict) -> list[dict]:
-    """Règles de cohérence non respectées par les réponses visibles (même calcul côté poste agent et serveur)."""
+def violations(definition: dict, reponses: dict, final: bool = False) -> list[dict]:
+    """Règles de cohérence non respectées par les réponses visibles (même calcul côté poste agent et serveur).
+
+    Une règle s'examine quand les questions de « si » sont visibles et répondues et que « si » est vrai. Pendant la
+    saisie, elle attend aussi les réponses de « alors » ; au moment de « Sondé » (final=True), une question de « alors »
+    visible mais laissée vide compte comme non respectée : on ne contourne pas une règle en laissant une question vide."""
     visibles = {q["code"] for q in questions_visibles(definition, reponses)}
     effectives = {c: r for c, r in reponses.items() if c in visibles}
+    vide = lambda c: _vide(_valeur_condition(effectives.get(c)))  # noqa: E731
     resultat = []
     for r in definition.get("regles") or []:
-        codes = questions_de_regle(r)
-        if not codes or any(c not in visibles or _vide(_valeur_condition(effectives.get(c))) for c in codes):
+        si, alors = _refs(r.get("si")), _refs(r.get("alors"))
+        if not si or not alors or any(c not in visibles or vide(c) for c in si) or any(c not in visibles for c in alors):
+            continue
+        if not final and any(vide(c) for c in alors):
             continue
         if condition_remplie(r.get("si"), effectives) and not condition_remplie(r.get("alors"), effectives):
             resultat.append({"code": r["code"], "niveau": r.get("niveau", "bloquante"), "libelle": r.get("libelle", ""),
-                             "message": r.get("message") or {}, "questions": codes})
+                             "message": r.get("message") or {}, "questions": questions_de_regle(r)})
     return resultat
 
 
@@ -197,35 +204,54 @@ def valider_definition(definition: dict) -> list[str]:
     return erreurs
 
 
-def _valider_condition(cond, codes: list[str], ou: str) -> list[str]:
+def _valeurs_possibles(q: dict) -> set | None:
+    if q.get("type") == "nps":
+        return {str(i) for i in range(11)}
+    if q.get("type") in AVEC_OPTIONS:
+        return {o.get("valeur") for o in q.get("options") or []} | ({AUTRE} if q.get("avec_autre") else set())
+    return None
+
+
+def _valider_condition(cond, codes: list[str], ou: str, par_code: dict | None = None) -> list[str]:
     if not isinstance(cond, dict) or not cond:
         return [f"{ou} est vide."]
     if "tous" in cond or "un_parmi" in cond:
         sous = cond.get("tous", cond.get("un_parmi"))
         if not sous:
             return [f"{ou} est vide."]
-        return [e for c in sous for e in _valider_condition(c, codes, ou)]
+        return [e for c in sous for e in _valider_condition(c, codes, ou, par_code)]
     if cond.get("question") not in codes:
         return [f"{ou} porte sur {cond.get('question') or '(aucune question)'}, qui n'existe pas."]
-    if cond.get("op", "eq") not in OPERATEURS:
+    op = cond.get("op", "eq")
+    if op not in OPERATEURS:
         return [f"{ou} : opérateur inconnu « {cond.get('op')} »."]
+    # Règles : une valeur qui n'est plus une réponse possible (option renommée ou retirée) ne doit pas passer inaperçue
+    possibles = _valeurs_possibles(par_code[cond["question"]]) if par_code else None
+    if possibles is not None and op in ("eq", "ne", "in", "not_in"):
+        citees = (cond.get("valeurs") or []) if op in ("in", "not_in") else [cond.get("valeur")]
+        inconnues = [str(v) for v in citees if v not in possibles]
+        if inconnues:
+            return [f"{ou} cite « {', '.join(inconnues)} », qui n'est plus une réponse possible de {cond['question']}."]
     return []
 
 
 def _valider_regles(definition: dict, codes: list[str]) -> list[str]:
     erreurs, vus = [], set()
+    par_code = {q["code"]: q for q in questions(definition)}
     for r in definition.get("regles") or []:
         code = r.get("code")
-        if not code:
+        if not code or not isinstance(code, str):
             erreurs.append("Une règle de cohérence n'a pas de code.")
             continue
+        if len(code) > 40:
+            erreurs.append(f"Le code de règle {code[:40]}… dépasse 40 caractères.")
         if code in vus:
             erreurs.append(f"Le code de règle {code} est utilisé deux fois.")
         vus.add(code)
         if r.get("niveau", "bloquante") not in NIVEAUX:
             erreurs.append(f"Règle {code} : niveau inconnu « {r.get('niveau')} ».")
-        erreurs += _valider_condition(r.get("si"), codes, f"Règle {code} : la condition « si »")
-        erreurs += _valider_condition(r.get("alors"), codes, f"Règle {code} : la condition « alors »")
+        erreurs += _valider_condition(r.get("si"), codes, f"Règle {code} : la condition « si »", par_code)
+        erreurs += _valider_condition(r.get("alors"), codes, f"Règle {code} : la condition « alors »", par_code)
         if not (r.get("message") or {}).get("fr"):
             erreurs.append(f"Règle {code} : le message affiché à l'agent est vide.")
     return erreurs

@@ -18,10 +18,27 @@ from ..models import Fichier
 LIGNES_MAX_FEUILLE = 1_048_575  # limite d'une feuille Excel, en-tête compris
 
 
+FORMULE = ("=", "+", "-", "@", "\t", "\r")  # un texte saisi ne doit jamais devenir une formule à l'ouverture
+
+
 def _cellule(v):
     if isinstance(v, (dict, list)):
         return str(v)
     return v
+
+
+def _cellule_xlsx(ws, v):
+    v = _cellule(v)
+    if isinstance(v, str) and v.startswith(FORMULE):
+        c = WriteOnlyCell(ws, value=v)
+        c.data_type = "s"  # gardé comme texte, pas comme formule
+        return c
+    return v
+
+
+def _texte_csv(v):
+    v = _cellule(v)
+    return "'" + v if isinstance(v, str) and v.startswith(FORMULE) else v
 
 
 def classeur(feuilles: dict[str, tuple[list[str], list[list]]]) -> tuple[bytes, dict[str, int]]:
@@ -47,7 +64,7 @@ def classeur(feuilles: dict[str, tuple[list[str], list[list]]]) -> tuple[bytes, 
                 gras.append(c)
             ws.append(gras)
             for l in morceau:
-                ws.append([_cellule(v) for v in l])
+                ws.append([_cellule_xlsx(ws, v) for v in l])
                 ecrites[nom] += 1
     tampon = io.BytesIO()
     wb.save(tampon)
@@ -59,7 +76,7 @@ def fichier_csv(entetes: list[str], lignes: list[list]) -> bytes:
     w = csv.writer(tampon, delimiter=";")
     w.writerow(entetes)
     for l in lignes:
-        w.writerow(["" if v is None else _cellule(v) for v in l])
+        w.writerow(["" if v is None else _texte_csv(v) for v in l])
     return tampon.getvalue().encode("utf-8-sig")  # BOM : Excel ouvre le fichier avec les accents
 
 

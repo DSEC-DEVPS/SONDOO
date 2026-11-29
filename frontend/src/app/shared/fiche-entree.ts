@@ -113,6 +113,9 @@ const ACTIONS_CONTROLE: Record<string, Record<string, [string, string, boolean][
                         @if (optionsDe(q).length) {
                           <select [(ngModel)]="nouvelleValeur">@for (o of optionsDe(q); track o.valeur) { <option [ngValue]="o.valeur">{{ o.libelle }}</option> }</select>
                         } @else { <input [(ngModel)]="nouvelleValeur" /> }
+                        @if (optionCommentee(q); as o) {
+                          <input [placeholder]="(o.invite?.fr || 'Commentaire de la réponse') + (o.commentaire === 'obligatoire' ? ' (obligatoire)' : '')" [(ngModel)]="commentaireChoix" style="flex:1" />
+                        }
                         <input placeholder="Motif de la correction (obligatoire)" [(ngModel)]="motif" style="flex:1" />
                         <button class="primary" [disabled]="!motif.trim()" (click)="corriger(q)">Corriger</button>
                         <button (click)="edition.set(null)">Annuler</button>
@@ -296,8 +299,14 @@ export class FicheEntree {
     this.modifiee.emit();
   }
 
+  commentaireChoix = '';
+  /** Réponse choisie dans la correction qui appelle un commentaire. */
+  optionCommentee(q: Question): Option | null {
+    return (q.options ?? []).find((o) => o.valeur === this.nouvelleValeur && o.commentaire) ?? null;
+  }
   ouvrirCorrection(q: Question, r: any) {
     this.edition.set(q.code);
+    this.commentaireChoix = r.commentaires_choix?.[r.valeur] ?? '';
     this.nouvelleValeur = r.valeur;
     this.motif = '';
   }
@@ -305,7 +314,8 @@ export class FicheEntree {
     const r = this.reponse(q.code);
     try {
       await firstValueFrom(this.http.put(`/api/supervision/entrees/${this.entreeId()}/reponses/${q.code}`,
-        { valeur: this.nouvelleValeur, precision: r?.precision ?? null, commentaire: r?.commentaire ?? null, motif: this.motif }));
+        { valeur: this.nouvelleValeur, precision: r?.precision ?? null, commentaire: r?.commentaire ?? null, motif: this.motif,
+          commentaires_choix: this.commentaireChoix.trim() ? { [String(this.nouvelleValeur)]: this.commentaireChoix.trim() } : {} }));
       this.edition.set(null);
       this.ok(`${q.code} corrigée. La valeur saisie par l'agent reste visible.`);
     } catch (e) { this.erreur.set(messageErreur(e)); }

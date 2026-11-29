@@ -61,6 +61,14 @@ export function toutesQuestions(d: Definition): Question[] {
   return (d?.sections ?? []).flatMap((s) => s.questions ?? []);
 }
 
+/** Comme float() côté serveur : un nombre ou un texte numérique, sinon rien. */
+function nombre(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const n = Number(v.trim());
+  return Number.isFinite(n) ? n : null;
+}
+
 export function conditionRemplie(c: Condition | undefined, reponses: Reponses): boolean {
   if (!c) return true;
   if (c.tous) return c.tous.every((x) => conditionRemplie(x, reponses));
@@ -75,8 +83,8 @@ export function conditionRemplie(c: Condition | undefined, reponses: Reponses): 
     case 'ne': return v !== c.valeur;
     case 'in': return Array.isArray(v) ? v.some((x) => valeurs.includes(x)) : valeurs.includes(v);
     case 'not_in': return Array.isArray(v) ? !v.some((x) => valeurs.includes(x)) : !valeurs.includes(v);
-    case 'lte': return Number(v) <= Number(c.valeur);
-    case 'gte': return Number(v) >= Number(c.valeur);
+    case 'lte': return nombre(v) !== null && nombre(v)! <= Number(c.valeur);
+    case 'gte': return nombre(v) !== null && nombre(v)! >= Number(c.valeur);
   }
   return false;
 }
@@ -129,17 +137,21 @@ export function questionsDeRegle(r: Regle): string[] {
   return [...new Set([...refs(r.si), ...refs(r.alors)])];
 }
 
-/** Règles de cohérence non respectées (même calcul que le serveur, qui revérifie à l'issue). */
-export function violations(d: Definition, reponses: Reponses): Violation[] {
+/** Règles de cohérence non respectées (même calcul que le serveur, qui revérifie à l'issue).
+ * Pendant la saisie, une règle attend les réponses de « alors » ; avec final (au moment de « Sondé »), une question
+ * de « alors » visible mais vide compte comme non respectée : on ne contourne pas une règle en la laissant vide. */
+export function violations(d: Definition, reponses: Reponses, final = false): Violation[] {
   const visibles = new Set(questionsVisibles(d, reponses).map((q) => q.code));
   const effectives: Reponses = {};
   for (const [c, r] of Object.entries(reponses)) if (visibles.has(c)) effectives[c] = r;
+  const estVide = (c: string) => vide(effectives[c]?.valeur);
   const res: Violation[] = [];
   for (const r of d?.regles ?? []) {
-    const codes = questionsDeRegle(r);
-    if (!codes.length || codes.some((c) => !visibles.has(c) || vide(effectives[c]?.valeur))) continue;
+    const si = refs(r.si), alors = refs(r.alors);
+    if (!si.length || !alors.length || si.some((c) => !visibles.has(c) || estVide(c)) || alors.some((c) => !visibles.has(c))) continue;
+    if (!final && alors.some(estVide)) continue;
     if (conditionRemplie(r.si, effectives) && !conditionRemplie(r.alors, effectives))
-      res.push({ code: r.code, niveau: r.niveau ?? 'bloquante', libelle: r.libelle ?? '', message: r.message ?? { fr: '' }, questions: codes });
+      res.push({ code: r.code, niveau: r.niveau ?? 'bloquante', libelle: r.libelle ?? '', message: r.message ?? { fr: '' }, questions: questionsDeRegle(r) });
   }
   return res;
 }

@@ -151,7 +151,7 @@ const CLE_LOCALE = 'sondoo.reponses.';
             </div>
             @if (!e.tentative_ouverte) { <div class="sub">Cliquez sur « J'appelle » au moment de composer le numéro : cela active les issues.</div> }
             @else if (manquantesActuelles().length) { <div class="sub">« Sondé » sera possible quand les questions obligatoires auront une réponse ({{ manquantesActuelles().join(', ') }}).</div> }
-            @else if (bloquantes().length) { <div class="sub alerte">« Sondé » est impossible tant que des réponses se contredisent ({{ bloquantes().join(', ') }}).</div> }
+            @else if (bloquantes().length) { <div class="sub alerte">« Sondé » est impossible tant que des règles de cohérence ne sont pas respectées ({{ bloquantes().join(', ') }}) : corrigez ou complétez les réponses concernées.</div> }
             @else if (aJustifier().length) { <div class="sub alerte">Justifiez les réponses à vérifier ({{ aJustifier().join(', ') }}) : le sondage partira en relecture.</div> }
           }
         </footer>
@@ -225,13 +225,20 @@ export class Poste {
     return e?.questionnaire && this.consentement() !== false ? manquantes(e.questionnaire, this.reponses()) : [];
   });
   justifications = signal<Record<string, string>>({});
-  incoherences = computed(() => {
+  /** Pendant la saisie : règles dont toutes les questions ont une réponse. */
+  private incoherencesSaisie = computed(() => {
     const e = this.entree();
     return e?.questionnaire && this.consentement() !== false ? violations(e.questionnaire, this.reponses()) : [];
   });
-  bloquantes = computed(() => this.incoherences().filter((v) => v.niveau === 'bloquante').map((v) => v.code));
+  /** Pour « Sondé » (comme le serveur) : une question de « alors » laissée vide ne contourne pas la règle. */
+  incoherencesFinales = computed(() => {
+    const e = this.entree();
+    return e?.questionnaire && this.consentement() !== false ? violations(e.questionnaire, this.reponses(), true) : [];
+  });
+  incoherences = computed(() => (this.tentativeSondeEchouee() ? this.incoherencesFinales() : this.incoherencesSaisie()));
+  bloquantes = computed(() => this.incoherencesFinales().filter((v) => v.niveau === 'bloquante').map((v) => v.code));
   /** Le serveur exige au moins 5 caractères de justification. */
-  aJustifier = computed(() => this.incoherences()
+  aJustifier = computed(() => this.incoherencesFinales()
     .filter((v) => v.niveau === 'avertissement' && (this.justifications()[v.code] ?? '').trim().length < 5).map((v) => v.code));
   sondeBloque = computed(() => this.manquantesActuelles().length > 0 || this.bloquantes().length > 0 || this.aJustifier().length > 0);
   manqueAffiche = computed(() => (this.tentativeSondeEchouee() ? this.manquantesActuelles() : []));
@@ -449,7 +456,7 @@ export class Poste {
       if (this.enAttente && !(await this.sauvegarder())) throw new Error('Les réponses ne sont pas encore enregistrées : réessayez dans un instant.');
       const corps: any = { issue: code };
       if (code === 'sonde') {
-        const actives = new Set(this.incoherences().map((v) => v.code));
+        const actives = new Set(this.incoherencesFinales().map((v) => v.code));
         corps.justifications = Object.fromEntries(Object.entries(this.justifications()).filter(([k]) => actives.has(k)));
       }
       if (code === 'a_rappeler') {

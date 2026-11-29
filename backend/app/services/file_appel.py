@@ -156,7 +156,8 @@ def sauvegarder(db: Session, e: Entree, agent: Utilisateur, reponses: dict, dern
         commentaire = rep.get("commentaire") if isinstance(rep, dict) else None
         precision = (rep.get("precision") or None) if isinstance(rep, dict) else None
         choix = rep.get("commentaires_choix") if isinstance(rep, dict) else None
-        choix = {k: v for k, v in (choix or {}).items() if (v or "").strip()} or None
+        choix = {str(k): v.strip() for k, v in (choix or {}).items() if isinstance(v, str) and v.strip()} or None \
+            if isinstance(choix, dict) else None
         r = existantes.get(code)
         if r is None:
             db.add(Reponse(entree_id=e.id, question=code, valeur=valeur, commentaire=commentaire, precision=precision,
@@ -221,11 +222,11 @@ def enregistrer_issue(db: Session, e: Entree, agent: Utilisateur, issue: str, ra
         if manquantes:
             raise ErreurFile("Questions obligatoires sans réponse : " + ", ".join(manquantes))
         # Règles de cohérence : vérifiées de nouveau ici, quoi que le poste ait affiché
-        incoherences = violations(version.definition, reponses) if version else []
+        incoherences = violations(version.definition, reponses, final=True) if version else []
         bloquantes = [v for v in incoherences if v["niveau"] == "bloquante"]
         if bloquantes:
             raise ErreurFile("Réponses incohérentes : " + " ; ".join(v["message"].get("fr") or v["code"] for v in bloquantes))
-        justifications = {k: (v or "").strip() for k, v in (justifications or {}).items()}
+        justifications = {k: v.strip() for k, v in (justifications or {}).items() if isinstance(v, str)}
         a_justifier = [v for v in incoherences if v["niveau"] == "avertissement"]
         sans = [v["code"] for v in a_justifier if len(justifications.get(v["code"], "")) < 5]
         if sans:

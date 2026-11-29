@@ -396,7 +396,7 @@ def productivite(db: Session, f: Filtres) -> list[dict]:
 
 # --- Verbatims (F-03) ------------------------------------------------------------------
 
-_NUMERO = re.compile(r"(?:\+?223[\s.-]?)?(?:\d[\s.-]?){7}\d")
+_NUMERO = re.compile(r"(?:\+?\d{1,3}[\s.-]?)?(?:\d[\s.-]?){7,}\d")  # 8 chiffres ou plus, indicatif compris
 
 
 def anonymiser(texte: str | None) -> str | None:
@@ -504,7 +504,10 @@ def axes(db: Session, f: Filtres, agent_impose: bool = False) -> dict:
             if all(egal(b, v[b], attendu) for b, attendu in choix.items() if b != a) and v[a] not in (None, ""):
                 comptes[a][v[a]] += 1
     for a, attendu in choix.items():
-        if not any(egal(a, k, attendu) for k in comptes[a]):
+        hors_perimetre = (a == "lancement_id" and f.lancements_autorises is not None and attendu not in f.lancements_autorises) \
+            or (a == "campagne_id" and f.campagnes_autorisees is not None and attendu not in f.campagnes_autorisees) \
+            or (a == "agent_id" and f.agents_autorises is not None and attendu not in f.agents_autorises)
+        if not hors_perimetre and not any(egal(a, k, attendu) for k in comptes[a]):
             comptes[a][attendu] += 0  # la valeur choisie reste dans la liste
     res = {a: sorted(comptes[a], key=lambda x: str(x).upper())[:300] for a in AXES_DONNEES}
     res["ligne"] = sorted(comptes["ligne"])

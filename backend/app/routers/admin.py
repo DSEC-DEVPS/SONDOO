@@ -62,10 +62,17 @@ def lister_utilisateurs(db: Session = Depends(get_db), _=Depends(permission("adm
     return [_u(u) for u in db.scalars(select(Utilisateur).order_by(Utilisateur.role, Utilisateur.nom))]
 
 
-def _verifier_compte(db: Session, data: UtilisateurIn) -> None:
-    """Le profil appartient à la famille du rôle ; le site existe et est actif ; l'équipe est de ce site."""
+def _verifier_compte(db: Session, data: UtilisateurIn, moi: Utilisateur, cible: Utilisateur | None = None) -> None:
+    """Le profil appartient à la famille du rôle ; le site existe et est actif ; l'équipe est de ce site.
+    Seul un administrateur crée ou modifie un administrateur ; personne d'autre ne change son propre rôle ou profil."""
     if data.role not in ROLES:
         raise HTTPException(400, "Rôle inconnu.")
+    if moi.role != "admin":
+        if data.role == "admin" or (cible is not None and cible.role == "admin"):
+            raise HTTPException(403, "Seul un administrateur crée ou modifie un compte administrateur.")
+        if cible is not None and cible.id == moi.id and (
+                data.role != cible.role or (data.profil or data.role) != (cible.profil or cible.role)):
+            raise HTTPException(403, "Vous ne pouvez pas changer votre propre rôle ou profil.")
     data.profil = data.profil or data.role
     p = db.get(Profil, data.profil)
     if p is None or p.famille != data.role:
@@ -83,7 +90,7 @@ def _verifier_compte(db: Session, data: UtilisateurIn) -> None:
 
 @router.post("/utilisateurs")
 def creer_utilisateur(data: UtilisateurIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
-    _verifier_compte(db, data)
+    _verifier_compte(db, data, moi)
     if db.scalar(select(Utilisateur).where(Utilisateur.login == data.login)):
         raise HTTPException(409, "Cet identifiant existe déjà.")
     if not data.mot_de_passe or len(data.mot_de_passe) < 8:
@@ -100,7 +107,7 @@ def creer_utilisateur(data: UtilisateurIn, db: Session = Depends(get_db), moi: U
 @router.put("/utilisateurs/{uid}")
 def modifier_utilisateur(uid: int, data: UtilisateurIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
     u = db.get(Utilisateur, uid) or _404()
-    _verifier_compte(db, data)
+    _verifier_compte(db, data, moi, u)
     avant = _u(u)
     for k, v in data.model_dump(exclude={"mot_de_passe", "login"}).items():
         setattr(u, k, v)
@@ -126,6 +133,8 @@ def modifier_utilisateur(uid: int, data: UtilisateurIn, db: Session = Depends(ge
 @router.post("/utilisateurs/{uid}/deverrouiller")
 def deverrouiller(uid: int, db: Session = Depends(get_db), moi: Utilisateur = Depends(admin)):
     u = db.get(Utilisateur, uid) or _404()
+    if u.role == "admin" and moi.role != "admin":
+        raise HTTPException(403, "Seul un administrateur déverrouille un compte administrateur.")
     u.verrouille, u.echecs_connexion = False, 0
     journaliser(db, moi.id, "compte.deverrouillage", f"utilisateur:{u.id}")
     db.commit()
