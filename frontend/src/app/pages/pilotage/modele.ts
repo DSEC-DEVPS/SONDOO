@@ -52,7 +52,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
             @case ('deroule') {
               <!-- 1. Sources -->
               <div class="card etape">
-                <h2><span class="num">1</span> Sources et fenêtre de dates</h2>
+                <h2><span class="pastille-etape">1</span> Sources et fenêtre de dates</h2>
                 <p class="sub">Les lignes lues pour la date de référence d'un lancement. Plusieurs sources se cumulent (par ex. clôtures et créations).</p>
                 <table>
                   <tr><th>Source</th><th class="n">Jours lus</th><th>Date utilisée</th><th>Plus récent d'un même client selon</th><th>Libellé dans l'entonnoir</th><th></th></tr>
@@ -82,7 +82,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
 
               <!-- 2. Jointure -->
               <div class="card etape">
-                <h2><span class="num">2</span> Jointure avec une autre source <span class="sub">facultatif</span></h2>
+                <h2><span class="pastille-etape">2</span> Jointure avec une autre source <span class="sub">facultatif</span></h2>
                 <label class="chk"><input type="checkbox" [checked]="!!d.jointure" (change)="basculerJointure()" [disabled]="ro()" /> Compléter chaque ligne avec la ligne la plus récente d'une autre source</label>
                 @if (d.jointure; as j) {
                   <div class="row" style="margin-top:10px">
@@ -97,7 +97,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
 
               <!-- 3. Champs calculés -->
               <div class="card etape">
-                <h2><span class="num">3</span> Champs calculés <span class="sub">facultatif</span></h2>
+                <h2><span class="pastille-etape">3</span> Champs calculés <span class="sub">facultatif</span></h2>
                 <p class="sub">Un champ prend la première valeur renseignée d'une liste (colonne jointe, colonne de la ligne, valeur selon la source…), puis peut être normalisé.</p>
                 @for (ch of champsCalcules(); track ch.nom) {
                   <div class="champ-calc">
@@ -138,7 +138,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
 
               <!-- 4. Découpage -->
               <div class="card etape">
-                <h2><span class="num">4</span> Découpage en lignes de quota</h2>
+                <h2><span class="pastille-etape">4</span> Découpage en lignes de quota</h2>
                 <div class="row">
                   <label class="chk"><input type="radio" name="dec" [checked]="d.decoupage.type !== 'correspondance'" (change)="typeDecoupage('regles')" [disabled]="ro()" /> Règles « si … alors ligne X », puis un cas par défaut</label>
                   <label class="chk"><input type="radio" name="dec" [checked]="d.decoupage.type === 'correspondance'" (change)="typeDecoupage('correspondance')" [disabled]="ro()" /> Table de correspondance (valeur → ligne de la calculette)</label>
@@ -187,7 +187,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
 
               <!-- 5. Filtres -->
               <div class="card etape">
-                <h2><span class="num">5</span> Filtres</h2>
+                <h2><span class="pastille-etape">5</span> Filtres</h2>
                 <p class="sub">Appliqués après le découpage, dans l'ordre. Chaque ligne écartée est comptée sous son motif dans l'entonnoir.</p>
                 @for (f of d.filtres; track $index; let i = $index) {
                   <div class="regle">
@@ -205,7 +205,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
 
               <!-- 6. Données du ticket -->
               <div class="card etape">
-                <h2><span class="num">6</span> Données gardées sur l'entrée</h2>
+                <h2><span class="pastille-etape">6</span> Données gardées sur l'entrée</h2>
                 <p class="sub">Elles s'affichent au poste agent et servent de variables dans les questionnaires, par exemple <code>{{ '{' }}motif{{ '}' }}</code>.</p>
                 <table>
                   <tr><th>Variable</th><th>Valeur</th><th></th></tr>
@@ -229,7 +229,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
 
               <!-- 7. Exclusions -->
               <div class="card etape">
-                <h2><span class="num">7</span> Doublons</h2>
+                <h2><span class="pastille-etape">7</span> Doublons</h2>
                 <p class="sub">Numéros invalides, DEJA SONDE et numéros PERMANENT sont toujours écartés, comme pour toutes les campagnes.</p>
                 <div class="row">
                   <label class="field">Un client est compté une fois
@@ -241,7 +241,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
 
               <!-- 8. Dimensionnement -->
               <div class="card etape">
-                <h2><span class="num">8</span> Dimensionnement</h2>
+                <h2><span class="pastille-etape">8</span> Dimensionnement</h2>
                 <div class="strategies">
                   @for (s of catalogue()?.strategies ?? []; track s.code) {
                     <label class="strategie" [class.on]="d.dimensionnement.strategie === s.code">
@@ -317,8 +317,8 @@ const STRATEGIES_AIDE: Record<string, string> = {
                 <div class="row">
                   <label class="field">Campagne (ses réglages et sa calculette) <select [(ngModel)]="apercuCampagne">@for (c of campagnesApercu(); track c.id) { <option [ngValue]="c.id">{{ c.nom }}</option> }</select></label>
                   <label class="field">Date de référence <input type="date" [(ngModel)]="apercuDate" /></label>
-                  <label class="field">Capacité <input type="number" class="num" [(ngModel)]="apercuCapacite" placeholder="campagne" /></label>
-                  <label class="field">Volume <input type="number" class="num" [(ngModel)]="apercuVolume" placeholder="campagne" /></label>
+                  <label class="field">Capacité <input type="number" class="num" [(ngModel)]="apercuCapacite" placeholder="défaut" /></label>
+                  <label class="field">Volume <input type="number" class="num" [(ngModel)]="apercuVolume" placeholder="défaut" /></label>
                   <button class="primary" style="align-self:flex-end" [disabled]="!apercuCampagne" (click)="lancerApercu()">Faire tourner</button>
                 </div>
               </div>
@@ -402,7 +402,7 @@ const STRATEGIES_AIDE: Record<string, string> = {
   `,
   styles: `
     .etape h2 { display: flex; align-items: center; gap: 10px; }
-    .num { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; background: var(--noir); color: #fff; font-size: 13px; }
+    .pastille-etape { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; background: var(--noir); color: #fff; font-size: 13px; }
     .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; margin-right: 12px; }
     td .chk { display: flex; margin: 2px 0; }
     .regle, .champ-calc { border-left: 3px solid var(--border-fort); padding: 8px 12px; margin: 10px 0; background: var(--surface-2); }

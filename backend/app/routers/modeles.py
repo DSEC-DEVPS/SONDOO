@@ -84,7 +84,7 @@ def catalogue(db: Session = Depends(get_db), _=Depends(lecture)):
 
 @router.get("")
 def lister(db: Session = Depends(get_db), _=Depends(lecture)):
-    return [_m(db, m) for m in db.scalars(select(ModeleCampagne).order_by(ModeleCampagne.systeme.desc(), ModeleCampagne.nom))]
+    return [_m(db, m) for m in db.scalars(select(ModeleCampagne).order_by(ModeleCampagne.systeme.desc(), ModeleCampagne.id))]
 
 
 @router.get("/{mid}")

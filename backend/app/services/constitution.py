@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
 from ..engine import pipeline as pl
@@ -259,9 +259,11 @@ def calculer(db: Session, campagne: Campagne, jour: date, utilisateur_id: int | 
     lancement.blocages = blocages + res.blocages
     lancement.alertes = alertes + res.alertes
     lancement.instantane = {**instantane, "capacite_effective": res.capacite}
-    for c in candidats:
-        db.add(Candidat(lancement_id=lancement.id, ligne=c["ligne"], numero=c["numero"], source_ref=c["source_ref"],
-                        donnees=c["donnees"]))
+    # Insertion groupée, dans l'ordre des candidats : le tirage les relit par identifiant (A-13)
+    lignes_candidats = [{"lancement_id": lancement.id, "ligne": c["ligne"], "numero": c["numero"],
+                         "source_ref": c["source_ref"], "donnees": c["donnees"]} for c in candidats]
+    for i in range(0, len(lignes_candidats), 5000):
+        db.execute(insert(Candidat), lignes_candidats[i:i + 5000])
     objectifs = {l["ligne"]: l["volume_reel"] for l in instantane["calculette"]}
     for i, l in enumerate(res.lignes):
         db.add(Quota(lancement_id=lancement.id, ligne=l.ligne, ordre=i, echantillon=l.echantillon,
