@@ -39,11 +39,11 @@ Ce script écrit dans `depot/` des exports fictifs de la veille pour les cinq ca
 
 MySQL n'est joignable que depuis le poste qui fait tourner Docker (port lié à `127.0.0.1`).
 
-- **Dans le navigateur (Adminer)** : `docker compose --profile outils up -d adminer`, puis <http://localhost:8081>.
+- **Dans le navigateur (Adminer)** : démarré avec les autres conteneurs par `docker compose up -d`, sur <http://localhost:8081> (variable `SONDOO_ADMINER_PORT`).
   Système `MySQL`, serveur `mysql`, utilisateur `sondoo`, mot de passe = `SONDOO_MYSQL_PASSWORD` du fichier `.env`, base `sondoo`.
 - **Avec un client (DBeaver, MySQL Workbench…)** : hôte `127.0.0.1`, port `3307` (variable `SONDOO_MYSQL_PORT`), mêmes identifiants.
 
-Adminer s'arrête avec `docker compose stop adminer` ; il ne démarre jamais avec un simple `docker compose up`.
+Adminer s'arrête seul avec `docker compose stop adminer`.
 
 ## Ce que couvre la livraison
 
