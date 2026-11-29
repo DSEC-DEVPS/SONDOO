@@ -4,7 +4,7 @@ import { Component, DestroyRef, HostListener, computed, inject, signal } from '@
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { messageErreur } from '../../core/auth';
-import { Reponses, manquantes } from '../../shared/moteur';
+import { Reponses, manquantes, violations } from '../../shared/moteur';
 import { Changement, QuestionnaireView } from '../../shared/questionnaire-view';
 
 interface Issue { code: string; libelle: string; touche: string; classe?: string }
@@ -125,7 +125,8 @@ const CLE_LOCALE = 'sondoo.reponses.';
             @if (e.questionnaire) {
               <app-questionnaire [definition]="e.questionnaire" [donnees]="donneesQuestionnaire()" [reponses]="reponses()"
                 [manque]="manqueAffiche()" [lectureSeule]="!e.tentative_ouverte" [consentement]="consentement()"
-                (changement)="repondre($event)" (consentir)="consentir($event)" />
+                [incoherences]="incoherences()" [justifications]="justifications()"
+                (justifier)="justifier($event)" (changement)="repondre($event)" (consentir)="consentir($event)" />
             }
             <div class="sauvegarde sub">{{ etatSauvegarde() }}</div>
           </section>
@@ -144,12 +145,14 @@ const CLE_LOCALE = 'sondoo.reponses.';
           } @else {
             <div class="row">
               @for (i of issues; track i.code) {
-                <button [class]="i.classe ?? ''" [disabled]="!e.tentative_ouverte || envoi() || (i.code === 'sonde' && manquantesActuelles().length > 0)"
+                <button [class]="i.classe ?? ''" [disabled]="!e.tentative_ouverte || envoi() || (i.code === 'sonde' && sondeBloque())"
                         (click)="cliquerIssue(i.code)">{{ i.libelle }} <kbd>Alt+{{ i.touche }}</kbd></button>
               }
             </div>
             @if (!e.tentative_ouverte) { <div class="sub">Cliquez sur « J'appelle » au moment de composer le numéro : cela active les issues.</div> }
             @else if (manquantesActuelles().length) { <div class="sub">« Sondé » sera possible quand les questions obligatoires auront une réponse ({{ manquantesActuelles().join(', ') }}).</div> }
+            @else if (bloquantes().length) { <div class="sub alerte">« Sondé » est impossible tant que des réponses se contredisent ({{ bloquantes().join(', ') }}).</div> }
+            @else if (aJustifier().length) { <div class="sub alerte">Justifiez les réponses à vérifier ({{ aJustifier().join(', ') }}) : le sondage partira en relecture.</div> }
           }
         </footer>
       }
@@ -176,6 +179,7 @@ const CLE_LOCALE = 'sondoo.reponses.';
     .contexte { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
     .questionnaire { overflow-y: auto; max-height: calc(100vh - 220px); }
     .sauvegarde { text-align: right; margin-top: 8px; }
+    .alerte { color: var(--danger); }
     .issues { margin: 0; position: sticky; bottom: 0; }
     .signal { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
     @media (max-width: 1100px) { .zones { grid-template-columns: 1fr; } }
@@ -220,6 +224,16 @@ export class Poste {
     const e = this.entree();
     return e?.questionnaire && this.consentement() !== false ? manquantes(e.questionnaire, this.reponses()) : [];
   });
+  justifications = signal<Record<string, string>>({});
+  incoherences = computed(() => {
+    const e = this.entree();
+    return e?.questionnaire && this.consentement() !== false ? violations(e.questionnaire, this.reponses()) : [];
+  });
+  bloquantes = computed(() => this.incoherences().filter((v) => v.niveau === 'bloquante').map((v) => v.code));
+  /** Le serveur exige au moins 5 caractères de justification. */
+  aJustifier = computed(() => this.incoherences()
+    .filter((v) => v.niveau === 'avertissement' && (this.justifications()[v.code] ?? '').trim().length < 5).map((v) => v.code));
+  sondeBloque = computed(() => this.manquantesActuelles().length > 0 || this.bloquantes().length > 0 || this.aJustifier().length > 0);
   manqueAffiche = computed(() => (this.tentativeSondeEchouee() ? this.manquantesActuelles() : []));
   donneesQuestionnaire = computed(() => ({ ...(this.entree()?.donnees ?? {}), agent: this.entree()?.agent?.nom }));
   /** D-07 : rappel visuel 5 minutes avant l'échéance, calculé dans le navigateur. */
@@ -305,6 +319,7 @@ export class Poste {
     this.enAttente = Object.keys(locales).length > 0;
     this.consentement.set(Object.keys(e.reponses ?? {}).length ? true : null);
     this.tentativeSondeEchouee.set(false);
+    this.justifications.set({});
     this.formRappel.set(false);
     this.formSignalement.set(false);
     this.entree.set(e);
@@ -349,9 +364,14 @@ export class Poste {
   }
 
   repondre(ev: Changement) {
-    this.reponses.update((r) => ({ ...r, [ev.code]: { valeur: ev.valeur, commentaire: ev.commentaire, precision: ev.precision } }));
+    this.reponses.update((r) => ({ ...r, [ev.code]: { valeur: ev.valeur, commentaire: ev.commentaire, precision: ev.precision,
+      commentaires_choix: ev.commentaires_choix ?? {} } }));
     this.derniere = ev.code;
     this.planifierSauvegarde();
+  }
+
+  justifier(ev: { regle: string; texte: string }) {
+    this.justifications.update((j) => ({ ...j, [ev.regle]: ev.texte }));
   }
 
   majContexte(cle: string, valeur: string) {
@@ -404,7 +424,7 @@ export class Poste {
   cliquerIssue(code: string) {
     const e = this.entree();
     if (!e?.tentative_ouverte || this.envoi()) return;
-    if (code === 'sonde' && this.manquantesActuelles().length) {
+    if (code === 'sonde' && this.sondeBloque()) {
       this.tentativeSondeEchouee.set(true);
       return;
     }
@@ -428,6 +448,10 @@ export class Poste {
     try {
       if (this.enAttente && !(await this.sauvegarder())) throw new Error('Les réponses ne sont pas encore enregistrées : réessayez dans un instant.');
       const corps: any = { issue: code };
+      if (code === 'sonde') {
+        const actives = new Set(this.incoherences().map((v) => v.code));
+        corps.justifications = Object.fromEntries(Object.entries(this.justifications()).filter(([k]) => actives.has(k)));
+      }
       if (code === 'a_rappeler') {
         corps.rappel_a = this.rappelA;
         corps.note = this.rappelNote || null;

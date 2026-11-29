@@ -9,12 +9,15 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..engine.numeros import formater_paires
+from ..engine.questionnaire import violations
+from ..services.file_appel import reponses_dict
 from ..models import (
     ISSUES_SANS_CONTACT,
     STATUTS_FINAUX,
     Controle,
     Entree,
     Lancement,
+    QuestionnaireVersion,
     Reponse,
     Signalement,
     Tentative,
@@ -298,6 +301,14 @@ def corriger(eid: int, question: str, data: Correction, db: Session = Depends(ge
     equipe = _equipe_ids(db, u)
     if equipe is not None and agent not in equipe:
         raise HTTPException(403, "Cette entrée a été traitée par un agent d'une autre équipe.")
+    # Une correction ne peut pas créer de contradiction bloquante (mêmes règles que pour l'agent)
+    version = db.get(QuestionnaireVersion, e.questionnaire_version_id) if e.questionnaire_version_id else None
+    if version is not None:
+        reps = reponses_dict(db, eid)
+        reps[question] = {**reps.get(question, {}), "valeur": data.valeur, "precision": data.precision}
+        bloquantes = [v for v in violations(version.definition, reps) if v["niveau"] == "bloquante"]
+        if bloquantes:
+            raise HTTPException(400, "Correction incohérente : " + " ; ".join(v["message"].get("fr") or v["code"] for v in bloquantes))
     r = db.scalar(select(Reponse).where(Reponse.entree_id == eid, Reponse.question == question))
     if r is None:
         r = Reponse(entree_id=eid, question=question, saisie_par=agent or u.id)

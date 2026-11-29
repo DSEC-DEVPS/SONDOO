@@ -61,6 +61,7 @@ const RESULTATS: Record<string, [string, string][]> = {
                 <div class="rep">
                   <div class="sub">{{ q.code }} · {{ q.texte.fr }}</div>
                   <div><strong>{{ libelle(q, r.valeur) }}</strong>@if (r.precision) { — {{ r.precision }} } @if (r.commentaire) { <span class="sub">« {{ r.commentaire }} »</span> }</div>
+                  @for (c of commentairesChoix(r); track c[0]) { <div class="com-choix">Commentaire sur « {{ libelle(q, c[0]) }} » : {{ c[1] }}</div> }
                   @if (r.ancienne_valeur) { <div class="sub corr">Saisi par l'agent : {{ libelle(q, r.ancienne_valeur.valeur) }} · corrigé : {{ r.motif_correction }}</div> }
                   @if (peutCorriger()) {
                     @if (edition() === q.code) {
@@ -77,6 +78,16 @@ const RESULTATS: Record<string, [string, string][]> = {
                 </div>
               }
             } @empty { <p class="sub">Aucune réponse saisie.</p> }
+            @if (f.justifications?.length) {
+              <h3 style="margin-top:12px">Incohérences justifiées par l'agent</h3>
+              @for (j of f.justifications; track $index) {
+                <div class="justif">
+                  <div><strong>{{ j.regle }}</strong> · {{ j.libelle || j.message }} <span class="sub">({{ j.questions.join(', ') }})</span></div>
+                  @if (j.libelle && j.message) { <div class="sub">{{ j.message }}</div> }
+                  <div>« {{ j.justification }} » <span class="sub">— {{ j.le | date: 'dd/MM HH:mm' }}</span></div>
+                </div>
+              }
+            }
 
             @for (c of f.controles; track c.id) {
               <div class="controle">
@@ -100,6 +111,8 @@ const RESULTATS: Record<string, [string, string][]> = {
     }
   `,
   styles: `
+    .com-choix { font-size: 13px; margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--orange); }
+    .justif { border-left: 3px solid var(--orange); background: var(--orange-pale); padding: 6px 10px; margin-bottom: 6px; font-size: 13px; display: grid; gap: 2px; }
     .fiche { border: 1px solid var(--border-fort); border-top: 4px solid var(--orange); padding: 18px; background: var(--surface); margin-bottom: 16px; }
     .tete { margin-bottom: 12px; }
     dl { display: grid; grid-template-columns: 120px 1fr; gap: 3px 8px; font-size: 13px; margin: 0 0 12px; }
@@ -128,6 +141,9 @@ export class FicheEntree {
   nouvelleValeur: unknown = null;
   motif = '';
   commentaire = '';
+  commentairesChoix(r: any): [string, string][] {
+    return Object.entries(r.commentaires_choix ?? {}) as [string, string][];
+  }
   agentChoisi: number | null = null;
 
   questions = computed<Question[]>(() => (this.fiche()?.questionnaire ? toutesQuestions(this.fiche().questionnaire) : []));

@@ -49,6 +49,7 @@ PERMISSIONS: list[tuple[str, str, tuple[str, ...]]] = [
 
     ("questionnaires.modifier", "Créer, dupliquer et modifier un brouillon de questionnaire", (G, R)),
     ("questionnaires.publier", "Publier ou archiver une version de questionnaire", (R,)),
+    ("questionnaires.regles_coherence", "Écrire les règles de cohérence entre questions d'un brouillon", (R,)),
 
     ("referentiels.consulter", "Voir les échelles, listes longues et la bibliothèque de questions", SUIVI),
     ("referentiels.gerer", "Modifier les échelles, listes longues et la bibliothèque", (G, R)),

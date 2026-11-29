@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..engine import quotas as q
-from ..engine.questionnaire import valider_definition
+from ..engine.questionnaire import analyser_regles, valider_definition
 from ..models import (
     CalculetteLigne,
     Campagne,
@@ -509,9 +509,20 @@ def modifier_brouillon(cid: int, vid: int, data: DefinitionIn, db: Session = Dep
     erreurs = valider_definition(data.definition)
     if erreurs:
         raise HTTPException(400, " ".join(erreurs))
+    if (data.definition.get("regles") or []) != (v.definition.get("regles") or []) and not a_droit(
+            db, u, "questionnaires.regles_coherence"):
+        raise HTTPException(403, "Vous n'avez pas le droit de modifier les règles de cohérence.")
     v.definition = data.definition
     db.commit()
     return _v(v)
+
+
+@router.post("/{cid}/questionnaires/analyser-regles")
+def analyser(cid: int, data: DefinitionIn, db: Session = Depends(get_db), u: Utilisateur = Depends(qst_modif)):
+    """Contradictions entre règles de cohérence, montrées dans l'éditeur avant la publication."""
+    _campagne(db, cid, u)
+    erreurs = valider_definition(data.definition)
+    return {"structure": erreurs, **analyser_regles(data.definition)}
 
 
 @router.post("/{cid}/questionnaires/versions/{vid}/publier")
@@ -519,7 +530,7 @@ def publier(cid: int, vid: int, db: Session = Depends(get_db), u: Utilisateur = 
     v = _version(db, cid, vid, u)
     if v.statut != "brouillon":
         raise HTTPException(409, "Seul un brouillon peut être publié.")
-    erreurs = valider_definition(v.definition)
+    erreurs = valider_definition(v.definition) or analyser_regles(v.definition)["erreurs"]
     if erreurs:
         raise HTTPException(400, " ".join(erreurs))
     for ancienne in db.scalars(select(QuestionnaireVersion).where(

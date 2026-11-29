@@ -26,7 +26,7 @@ from .models import (
     Utilisateur,
 )
 from .security import hacher
-from .seed_questionnaires import completer
+from .seed_questionnaires import completer, proposer_regles_exemple
 
 CALCULETTE_FROID = [
     # KCRP, volume à sonder, volume réel, volume journalier, volume mensuel majoré, volume journalier majoré
@@ -135,6 +135,7 @@ def initialiser(db: Session) -> None:
     assurer_modeles(db, admin.id if admin else None)
     assurer_droits(db)
     assurer_sites(db)
+    proposer_regles_exemple(db)
 
 
 def assurer_droits(db: Session) -> None:

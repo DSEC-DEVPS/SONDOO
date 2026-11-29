@@ -30,10 +30,14 @@ FINAUX_UTILES = tuple(s for s in STATUTS_FINAUX if s != "annulee")
 # --- Contrôle des réponses ----------------------------------------------------------
 
 
-def apres_sondage(db: Session, e: Entree, t: Tentative, rng: random.Random | None = None) -> Controle | None:
-    """Met l'entrée sondée en relecture : questionnaire anormalement court, ou tirage de 5 % par agent (10.4)."""
-    raison = None
-    if t.signalee:
+def apres_sondage(db: Session, e: Entree, t: Tentative, rng: random.Random | None = None,
+                  raison_imposee: str | None = None) -> Controle | None:
+    """Met l'entrée sondée en relecture : incohérence justifiée par l'agent, questionnaire anormalement court,
+    ou tirage de 5 % par agent (10.4)."""
+    raison = raison_imposee
+    if raison:
+        pass
+    elif t.signalee:
         raison = "questionnaire_court"
     elif (rng or random).random() < float((parametre(db, "controle") or {}).get("taux_relecture", 0.05)):
         raison = "echantillon"

@@ -529,11 +529,29 @@ class Reponse(Base):
     valeur: Mapped[dict | list | str | int | float | None] = mapped_column(JSON)
     commentaire: Mapped[str | None] = mapped_column(Text)
     precision: Mapped[str | None] = mapped_column(String(500))  # texte saisi pour le choix « Autre » (B-12)
+    # commentaire demandé par une réponse choisie : {valeur de l'option: texte}
+    commentaires_choix: Mapped[dict | None] = mapped_column(JSON)
     saisie_par: Mapped[int] = mapped_column(ForeignKey("utilisateur.id"))
     saisie_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
     corrigee_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     motif_correction: Mapped[str | None] = mapped_column(String(500))
     ancienne_valeur: Mapped[dict | list | str | int | float | None] = mapped_column(JSON)
+
+
+class JustificationCoherence(Base):
+    """Justification donnée par l'agent pour une règle de cohérence « avertissement » non respectée."""
+
+    __tablename__ = "justification_coherence"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entree_id: Mapped[int] = mapped_column(ForeignKey("entree.id"), index=True)
+    tentative_id: Mapped[int | None] = mapped_column(ForeignKey("tentative.id"))
+    regle: Mapped[str] = mapped_column(String(40))
+    libelle: Mapped[str | None] = mapped_column(String(255))
+    message: Mapped[str | None] = mapped_column(String(500))
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    justification: Mapped[str] = mapped_column(Text)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
 
 
 # --- Supervision (module E) --------------------------------------------------
@@ -567,7 +585,7 @@ class Controle(Base):
     entree_id: Mapped[int] = mapped_column(ForeignKey("entree.id"), index=True)
     agent_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"), index=True)
     type: Mapped[str] = mapped_column(String(20))  # relecture | contre_appel
-    raison: Mapped[str] = mapped_column(String(40))  # echantillon | questionnaire_court | demande
+    raison: Mapped[str] = mapped_column(String(40))  # echantillon | questionnaire_court | demande | incoherence
     # a_controler, puis conforme | a_verifier | corrige (relecture) ; confirme | non_confirme | injoignable (contre-appel)
     statut: Mapped[str] = mapped_column(String(20), default="a_controler", index=True)
     commentaire: Mapped[str | None] = mapped_column(String(500))

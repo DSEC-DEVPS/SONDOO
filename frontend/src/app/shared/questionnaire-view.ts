@@ -1,8 +1,11 @@
 import { Component, computed, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { AUTRE, Definition, OPTIONS_NPS, OPTIONS_OUI_NON, Option, Question, Reponses, questionsVisibles, remplir } from './moteur';
+import { AUTRE, Definition, OPTIONS_NPS, OPTIONS_OUI_NON, Option, Question, Reponses, Violation, commentairesChoix, questionsVisibles, remplir } from './moteur';
 
-export interface Changement { code: string; valeur: unknown; commentaire?: string | null; precision?: string | null }
+export interface Changement {
+  code: string; valeur: unknown; commentaire?: string | null; precision?: string | null;
+  commentaires_choix?: Record<string, string>;
+}
 
 /** B-12 : liste longue (environ 140 motifs) avec recherche pendant la saisie. */
 @Component({
@@ -80,7 +83,8 @@ export class ListeRecherche {
           @if (visiblesDe(s.questions).length) {
             <h3 class="section">{{ s.titre }}</h3>
             @for (q of visiblesDe(s.questions); track q.code) {
-              <div class="q" [id]="'q-' + q.code" [class.manque]="manque().includes(q.code)">
+              <div class="q" [id]="'q-' + q.code" [class.manque]="manque().includes(q.code)"
+                [class.incoh-bloq]="niveauIncoherence(q.code) === 'bloquante'" [class.incoh-avert]="niveauIncoherence(q.code) === 'avertissement'">
                 <div class="qt">
                   <span class="code">{{ q.code }}</span> {{ texte(q.texte.fr) }}
                   @if (q.obligatoire) { <span class="req" title="Obligatoire">*</span> }
@@ -127,9 +131,35 @@ export class ListeRecherche {
                   <input class="com precision" placeholder="Précisez « Autre » (obligatoire)" [ngModel]="reponses()[q.code]?.precision ?? ''"
                     (ngModelChange)="majPrecision(q, $event)" [disabled]="lectureSeule()" />
                 }
-                @if (q.commentaire) {
-                  <input class="com" placeholder="Commentaire (facultatif)" [ngModel]="reponses()[q.code]?.commentaire ?? ''"
+                @for (c of choix(q); track c.option.valeur) {
+                  <div class="com-choix" [class]="c.option.commentaire">
+                    <div class="invite">
+                      <span class="niv">{{ niveaux[c.option.commentaire!] }}</span>
+                      « {{ c.option.libelle }} » : {{ c.option.invite?.fr || 'Commentez cette réponse' }}
+                      @if (c.option.invite?.bm) { <span class="bm"> · {{ c.option.invite!.bm }}</span> }
+                    </div>
+                    <textarea rows="2" [ngModel]="c.texte" (ngModelChange)="majChoix(q, c.option.valeur, $event)" [disabled]="lectureSeule()"
+                      [placeholder]="c.option.commentaire === 'obligatoire' ? 'Commentaire obligatoire pour « Sondé »' : 'Commentaire'"></textarea>
+                  </div>
+                }
+                @if (q.type !== 'texte') {
+                  <input class="com" placeholder="Commentaire sur la question (facultatif)" [ngModel]="reponses()[q.code]?.commentaire ?? ''"
                     (ngModelChange)="majCommentaire(q, $event)" [disabled]="lectureSeule()" />
+                }
+                @for (v of incoherencesApres(q.code); track v.code) {
+                  <div class="incoh" [class]="v.niveau">
+                    <div><strong>{{ v.niveau === 'bloquante' ? 'Réponses incohérentes' : 'Réponses à vérifier' }}</strong>
+                      <span class="qs">({{ v.questions.join(', ') }})</span></div>
+                    <div>{{ v.message.fr }}</div>
+                    @if (v.message.bm) { <div class="bm">{{ v.message.bm }}</div> }
+                    @if (v.niveau === 'bloquante') {
+                      <div class="sub">Corrigez l'une des réponses avant « Sondé ».</div>
+                    } @else {
+                      <textarea rows="2" placeholder="Si le client confirme, justifiez (gardé avec le sondage, qui partira en relecture)"
+                        [ngModel]="justifications()[v.code] ?? ''" (ngModelChange)="justifier.emit({ regle: v.code, texte: $event })"
+                        [disabled]="lectureSeule()"></textarea>
+                    }
+                  </div>
                 }
               </div>
             }
@@ -164,6 +194,19 @@ export class ListeRecherche {
     textarea, .com { width: 100%; }
     .com { margin-top: 8px; font-size: 13px; }
     .precision { border-color: #000; }
+    .com-choix { margin-top: 10px; padding: 8px 10px; background: var(--surface-2); border-left: 3px solid var(--border-fort); }
+    .com-choix.obligatoire { border-left-color: #000; }
+    .com-choix.demande { border-left-color: var(--orange); }
+    .com-choix .invite { font-size: 13px; margin-bottom: 6px; }
+    .niv { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-right: 6px; }
+    .com-choix.obligatoire .niv { color: #000; font-weight: 700; }
+    .q.incoh-bloq { border-left: 3px solid var(--danger); padding-left: 10px; }
+    .q.incoh-avert { border-left: 3px solid var(--orange); padding-left: 10px; }
+    .incoh { margin-top: 10px; padding: 10px 12px; font-size: 13px; display: grid; gap: 4px; }
+    .incoh.bloquante { background: #fdecea; border: 1px solid var(--danger); }
+    .incoh.avertissement { background: var(--orange-pale); border: 1px solid var(--orange); }
+    .incoh .qs { color: var(--muted); font-size: 12px; }
+    .incoh textarea { margin-top: 4px; font-size: 13px; }
   `,
 })
 export class QuestionnaireView {
@@ -175,7 +218,36 @@ export class QuestionnaireView {
   consentement = input<boolean | null>(null);
   changement = output<Changement>();
   consentir = output<boolean>();
+  /** Règles de cohérence non respectées, et justifications saisies pour les avertissements. */
+  incoherences = input<Violation[]>([]);
+  justifications = input<Partial<Record<string, string>>>({});
+  justifier = output<{ regle: string; texte: string }>();
   autre = AUTRE;
+  niveaux: Record<string, string> = { facultatif: 'Facultatif', demande: 'Demandé', obligatoire: 'Obligatoire' };
+
+  /** Chaque incohérence s'affiche sous la dernière question qu'elle cite. */
+  private incoherencesParQuestion = computed(() => {
+    const ordre = questionsVisibles(this.definition(), this.reponses()).map((q) => q.code);
+    const m = new Map<string, Violation[]>();
+    for (const v of this.incoherences()) {
+      const derniere = [...v.questions].sort((a, b) => ordre.indexOf(a) - ordre.indexOf(b)).at(-1)!;
+      m.set(derniere, [...(m.get(derniere) ?? []), v]);
+    }
+    return m;
+  });
+  incoherencesApres(code: string) {
+    return this.incoherencesParQuestion().get(code) ?? [];
+  }
+  niveauIncoherence(code: string) {
+    const vs = this.incoherences().filter((v) => v.questions.includes(code));
+    return vs.some((v) => v.niveau === 'bloquante') ? 'bloquante' : vs.length ? 'avertissement' : null;
+  }
+  choix(q: Question) {
+    return commentairesChoix(q, this.reponses()[q.code]);
+  }
+  majChoix(q: Question, valeur: string, texte: string) {
+    this.emettre(q, { commentaires_choix: { ...(this.reponses()[q.code]?.commentaires_choix ?? {}), [valeur]: texte } });
+  }
 
   private visibles = computed(() => new Set(questionsVisibles(this.definition(), this.reponses()).map((q) => q.code)));
 
@@ -204,7 +276,7 @@ export class QuestionnaireView {
   private emettre(q: Question, champs: Partial<Changement>) {
     const r = this.reponses()[q.code];
     this.changement.emit({ code: q.code, valeur: r?.valeur ?? null, commentaire: r?.commentaire ?? null,
-      precision: r?.precision ?? null, ...champs });
+      precision: r?.precision ?? null, commentaires_choix: r?.commentaires_choix ?? {}, ...champs });
   }
   maj(q: Question, valeur: unknown) {
     const garde = valeur === AUTRE || (Array.isArray(valeur) && valeur.includes(AUTRE));

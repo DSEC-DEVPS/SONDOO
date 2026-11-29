@@ -16,6 +16,19 @@ const OPERATEURS: Record<string, string> = {
   lte: 'est inférieure ou égale à', gte: 'est supérieure ou égale à',
 };
 
+/** Toutes les conditions simples : affichage des questions et règles de cohérence. */
+function conditionsSimples(d: Definition): Condition[] {
+  const res: Condition[] = [];
+  const parcourir = (c?: Condition) => {
+    if (!c) return;
+    if (c.tous || c.un_parmi) (c.tous ?? c.un_parmi)!.forEach(parcourir);
+    else res.push(c);
+  };
+  toutesQuestions(d).forEach((q) => parcourir(q.condition));
+  (d.regles ?? []).forEach((r) => { parcourir(r.si); parcourir(r.alors); });
+  return res;
+}
+
 /** B-01 : construction d'un questionnaire sans développement. */
 @Component({
   selector: 'app-editeur-questionnaire',
@@ -69,7 +82,7 @@ const OPERATEURS: Record<string, string> = {
                     <option value="">—</option>@for (i of indicateurs; track i) { <option>{{ i }}</option> }
                   </select></label>
                 <label class="chk"><input type="checkbox" [ngModel]="!!q.obligatoire" (ngModelChange)="majQ(si, qi, 'obligatoire', $event)" [disabled]="lectureSeule()" /> Obligatoire</label>
-                <label class="chk"><input type="checkbox" [ngModel]="!!q.commentaire" (ngModelChange)="majQ(si, qi, 'commentaire', $event)" [disabled]="lectureSeule()" /> Commentaire libre après la question</label>
+                @if (q.type !== 'texte') { <span class="sub" title="Proposé à l'agent sur toutes les questions sauf le texte libre">Commentaire facultatif toujours proposé</span> }
               </div>
               <label class="field">Texte en français <textarea rows="2" [ngModel]="q.texte.fr" (ngModelChange)="majTexte(si, qi, 'fr', $event)" [disabled]="lectureSeule()"></textarea></label>
               <label class="field">Version en bambara <textarea rows="2" [ngModel]="q.texte.bm ?? ''" (ngModelChange)="majTexte(si, qi, 'bm', $event)" [disabled]="lectureSeule()"></textarea></label>
@@ -94,15 +107,24 @@ const OPERATEURS: Record<string, string> = {
                     }
                   </div>
                   <table>
-                    <tr><th>Libellé affiché</th><th>Valeur enregistrée</th><th>Bambara</th>@if (q.type === 'echelle') { <th class="n">Rang</th> }<th></th></tr>
+                    <tr><th>Libellé affiché</th><th>Valeur enregistrée</th><th>Bambara</th>@if (q.type === 'echelle') { <th class="n">Rang</th> }<th title="Commentaire demandé à l'agent quand cette réponse est choisie">Commentaire</th><th></th></tr>
                     @for (o of (q.options ?? []).slice(0, limite(q)); track $index; let oi = $index) {
                       <tr>
                         <td><input [ngModel]="o.libelle" (ngModelChange)="majOption(si, qi, oi, 'libelle', $event)" [disabled]="lectureSeule()" /></td>
                         <td><input class="court" [ngModel]="o.valeur" (change)="majOption(si, qi, oi, 'valeur', $any($event.target).value)" [disabled]="lectureSeule()" /></td>
                         <td><input [ngModel]="o.libelle_bm ?? ''" (ngModelChange)="majOption(si, qi, oi, 'libelle_bm', $event)" [disabled]="lectureSeule()" /></td>
                         @if (q.type === 'echelle') { <td class="n"><input type="number" min="1" max="5" class="num" [ngModel]="o.rang" (ngModelChange)="majOption(si, qi, oi, 'rang', +$event)" [disabled]="lectureSeule()" /></td> }
+                        <td><select [ngModel]="o.commentaire ?? ''" (ngModelChange)="majCommentaireOption(si, qi, oi, $event)" [disabled]="lectureSeule()">
+                          <option value="">—</option><option value="facultatif">Facultatif</option><option value="demande">Demandé</option><option value="obligatoire">Obligatoire</option>
+                        </select></td>
                         <td>@if (!lectureSeule()) { <button class="ghost danger" (click)="supprimerOption(si, qi, oi)">✕</button> }</td>
                       </tr>
+                      @if (o.commentaire) {
+                        <tr class="invite">
+                          <td colspan="3"><input [placeholder]="'Invite affichée à l’agent pour « ' + o.libelle + ' »'" [ngModel]="o.invite?.fr ?? ''" (ngModelChange)="majInvite(si, qi, oi, 'fr', $event)" [disabled]="lectureSeule()" /></td>
+                          <td [attr.colspan]="q.type === 'echelle' ? 3 : 2"><input class="bm" placeholder="Invite en bambara" [ngModel]="o.invite?.bm ?? ''" (ngModelChange)="majInvite(si, qi, oi, 'bm', $event)" [disabled]="lectureSeule()" /></td>
+                        </tr>
+                      }
                     }
                   </table>
                   @if ((q.options?.length ?? 0) > limite(q)) {
@@ -198,6 +220,8 @@ const OPERATEURS: Record<string, string> = {
     .chk { display: flex; gap: 6px; align-items: center; font-size: 13px; }
     .court { width: 110px; }
     .options table input:not(.num):not(.court) { width: 100%; }
+    tr.invite td { padding-top: 0; }
+    .options select { max-width: 130px; }
     .cond { border-top: 1px dashed var(--border); padding-top: 8px; }
     .actions { border-top: 1px dashed var(--border); padding-top: 8px; }
     .ajout { padding: 8px 10px; }
@@ -326,10 +350,14 @@ export class EditeurQuestionnaire {
   supprimerQuestion(s: number, i: number) {
     const q = this.definition().sections[s].questions[i];
     const dep = this.dependantes(q.code);
-    if (!confirm(`Supprimer ${q.code} ?` + (dep.length ? `\nLes conditions de ${dep.join(', ')} seront retirées.` : ''))) return;
+    const regles = (this.definition().regles ?? []).filter((r) => [...this.refs(r.si), ...this.refs(r.alors)].includes(q.code)).map((r) => r.code);
+    if (!confirm(`Supprimer ${q.code} ?` + (dep.length ? `\nLes conditions de ${dep.join(', ')} seront retirées.` : '')
+      + (regles.length ? `\nLes règles de cohérence ${regles.join(', ')} seront supprimées.` : ''))) return;
     this.modifier((d) => {
       d.sections[s].questions.splice(i, 1);
       for (const x of toutesQuestions(d)) if (this.refs(x.condition).includes(q.code)) delete x.condition;
+      if (d.regles) d.regles = d.regles.filter((r) => !regles.includes(r.code));
+      if (!d.regles?.length) delete d.regles;
     });
     this.ouverte.set(null);
   }
@@ -388,6 +416,7 @@ export class EditeurQuestionnaire {
         c.un_parmi?.forEach(renommer);
       };
       toutesQuestions(d).forEach((q) => renommer(q.condition));
+      (d.regles ?? []).forEach((r) => { renommer(r.si); renommer(r.alors); });
     });
   }
 
@@ -423,13 +452,30 @@ export class EditeurQuestionnaire {
       o[champ] = v;
       // Une valeur qui change doit suivre dans les conditions qui la citent
       if (champ === 'valeur') {
-        for (const q of toutesQuestions(d)) {
-          const c = q.condition;
-          if (c?.question !== d.sections[s].questions[i].code) continue;
+        for (const c of conditionsSimples(d)) {
+          if (c.question !== d.sections[s].questions[i].code) continue;
           if (c.valeur === ancienne) c.valeur = v;
           if (c.valeurs) c.valeurs = c.valeurs.map((x) => (x === ancienne ? v : x));
         }
       }
+    });
+  }
+  majCommentaireOption(s: number, i: number, oi: number, niveau: string) {
+    this.modifier((d) => {
+      const o = d.sections[s].questions[i].options![oi];
+      if (niveau) {
+        o.commentaire = niveau as Option['commentaire'];
+        o.invite ??= { fr: '', bm: '' };
+      } else {
+        delete o.commentaire;
+        delete o.invite;
+      }
+    });
+  }
+  majInvite(s: number, i: number, oi: number, langue: keyof Texte, v: string) {
+    this.modifier((d) => {
+      const o = d.sections[s].questions[i].options![oi];
+      o.invite = { fr: '', ...o.invite, [langue]: v };
     });
   }
   ajouterOption(s: number, i: number) {

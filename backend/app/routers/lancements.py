@@ -17,6 +17,7 @@ from ..models import (
     Lancement,
     QuestionnaireVersion,
     Quota,
+    JustificationCoherence,
     Reponse,
     Tentative,
     Utilisateur,
@@ -258,8 +259,13 @@ def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depen
             "tentatives": [{"agent": nom, "debut": t.debut, "fin": t.fin, "issue": t.issue, "note": t.note,
                             "signalee": t.signalee, "motif_signalement": t.motif_signalement} for t, nom in tentatives],
             "reponses": [{"question": r.question, "valeur": r.valeur, "commentaire": r.commentaire, "precision": r.precision,
+                          "commentaires_choix": r.commentaires_choix or {},
                           "ancienne_valeur": r.ancienne_valeur, "motif_correction": r.motif_correction}
-                         for r in db.scalars(select(Reponse).where(Reponse.entree_id == eid))]}
+                         for r in db.scalars(select(Reponse).where(Reponse.entree_id == eid))],
+            "justifications": [{"regle": j.regle, "libelle": j.libelle, "message": j.message, "questions": j.questions,
+                                "justification": j.justification, "le": j.cree_le}
+                               for j in db.scalars(select(JustificationCoherence).where(JustificationCoherence.entree_id == eid)
+                                                   .order_by(JustificationCoherence.id))]}
 
 
 # --- Assignation : site et équipes qui traitent le lancement ----------------------------------
