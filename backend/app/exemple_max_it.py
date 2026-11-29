@@ -52,11 +52,36 @@ DEFINITION = {
 
 QUESTIONNAIRE = {
     "accroche": {"fr": "Bonjour, vous avez souscrit à {offre} le {date_ticket} par {canal}.", "bm": ""},
-    "consentement": {"fr": "Acceptez-vous de répondre à deux questions ?", "bm": ""},
+    "consentement": {"fr": "Acceptez-vous de répondre à quatre questions ?", "bm": ""},
     "sections": [{"titre": "Satisfaction", "questions": [
         {"code": "Q1", "type": "oui_non", "texte": {"fr": "La souscription s'est-elle bien passée ?", "bm": ""},
-         "obligatoire": True, "options": [{"valeur": "Oui", "libelle": "Oui"}, {"valeur": "Non", "libelle": "Non"}]}]}],
+         "obligatoire": True, "options": [
+             {"valeur": "Oui", "libelle": "Oui"},
+             {"valeur": "Non", "libelle": "Non", "commentaire": "obligatoire",
+              "invite": {"fr": "Qu'est-ce qui s'est mal passé ?", "bm": ""}}]},
+        {"code": "Q2", "type": "nps", "indicateur": "NPS", "obligatoire": True,
+         "texte": {"fr": "De 0 à 10, recommanderiez-vous Max It à un proche ?", "bm": ""}},
+        {"code": "Q3", "type": "oui_non", "obligatoire": True,
+         "texte": {"fr": "Avez-vous utilisé Max It depuis votre souscription ?", "bm": ""},
+         "options": [{"valeur": "Oui", "libelle": "Oui"}, {"valeur": "Non", "libelle": "Non", "commentaire": "demande",
+                                                         "invite": {"fr": "Pourquoi ne l'avez-vous pas utilisé ?", "bm": ""}}]},
+        {"code": "Q4", "type": "choix_unique", "obligatoire": True,
+         "texte": {"fr": "À quelle fréquence l'utilisez-vous ?", "bm": ""},
+         "options": [{"valeur": "jamais", "libelle": "Jamais"}, {"valeur": "mois", "libelle": "Quelques fois par mois"},
+                     {"valeur": "semaine", "libelle": "Chaque semaine"}, {"valeur": "jour", "libelle": "Chaque jour"}]}]}],
     "cloture": {"fr": "Merci.", "bm": ""},
+    # Exemples à valider par le métier (campagne fictive)
+    "regles": [
+        {"code": "R1", "libelle": "Pas utilisé mais fréquence déclarée", "niveau": "bloquante",
+         "si": {"question": "Q3", "op": "eq", "valeur": "Non"}, "alors": {"question": "Q4", "op": "eq", "valeur": "jamais"},
+         "message": {"fr": "Le client dit ne pas avoir utilisé Max It : la fréquence ne peut être que « Jamais ».", "bm": ""},
+         "a_valider_metier": True},
+        {"code": "R2", "libelle": "Souscription ratée mais recommande fortement", "niveau": "avertissement",
+         "si": {"question": "Q1", "op": "eq", "valeur": "Non"}, "alors": {"question": "Q2", "op": "lte", "valeur": 8},
+         "message": {"fr": "La souscription s'est mal passée mais le client recommande fortement (9 ou 10). Faites-le confirmer.",
+                     "bm": ""},
+         "a_valider_metier": True},
+    ],
 }
 
 

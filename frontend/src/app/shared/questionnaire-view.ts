@@ -205,7 +205,7 @@ export class ListeRecherche {
     .incoh { margin-top: 10px; padding: 10px 12px; font-size: 13px; display: grid; gap: 4px; }
     .incoh.bloquante { background: #fdecea; border: 1px solid var(--danger); }
     .incoh.avertissement { background: var(--orange-pale); border: 1px solid var(--orange); }
-    .incoh .qs { color: var(--muted); font-size: 12px; }
+    .incoh .qs { color: var(--muted); font-size: 12px; margin-left: 6px; }
     .incoh textarea { margin-top: 4px; font-size: 13px; }
   `,
 })

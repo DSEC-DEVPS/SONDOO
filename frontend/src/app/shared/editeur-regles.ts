@@ -128,7 +128,7 @@ type Partie = 'si' | 'alors';
     .partie { display: grid; gap: 6px; padding-left: 4px; }
     .mot { min-width: 48px; }
     .cond { padding-left: 52px; flex-wrap: wrap; }
-    .cond select { max-width: 320px; }
+    .cond select { max-width: 280px; }
     .num { width: 70px; }
     .valeurs { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
     .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; white-space: nowrap; }
