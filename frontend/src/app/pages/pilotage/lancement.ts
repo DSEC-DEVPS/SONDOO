@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
 import { Assignation } from '../../shared/assignation';
 import { FicheEntree } from '../../shared/fiche-entree';
+import { telecharger } from '../../shared/telechargement';
 import { STATUTS_LANCEMENT } from './lancements';
 
 export const STATUTS_ENTREE: Record<string, string> = {
@@ -33,6 +34,9 @@ export const STATUTS_ENTREE: Record<string, string> = {
             }
             @if (l.statut !== 'calcule' && l.valide_le && auth.peut('lancements.rejouer') && l.gere) {
               <button (click)="rejouer()">Rejouer le tirage</button>
+            }
+            @if (l.statut !== 'calcule' && auth.peut('reporting.sondages_complets')) {
+              <button (click)="exporterSondages(l)" title="Excel : une ligne par client sondé, avec réponses, commentaires, corrections et contrôles">Exporter les sondages complets</button>
             }
             @if ((l.statut === 'calcule' || l.statut === 'valide') && auth.peut('lancements.annuler') && l.gere) {
               <button class="danger" (click)="annuler()">Annuler le lancement</button>
@@ -236,6 +240,16 @@ export class LancementPage {
       this.erreur.set(messageErreur(e));
     } finally {
       this.enCours.set(false);
+    }
+  }
+
+  async exporterSondages(l: any) {
+    try {
+      const d = new Date();
+      const fin = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      await telecharger(this.http, '/api/reporting/export', { vue: 'sondages_complets', lancement_id: l.id, debut: '2000-01-01', fin });
+    } catch (e) {
+      this.erreur.set('Export impossible : ' + messageErreur(e));
     }
   }
 

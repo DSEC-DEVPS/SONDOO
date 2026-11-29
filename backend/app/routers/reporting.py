@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import Campagne, Entree, Fichier, Lancement, SuiviClient, Utilisateur
 from ..security import a as a_droit, permission
-from ..services import conservation, fichiers, perimetre
+from ..services import conservation, fichiers, perimetre, sondages_complets
 from ..services import reporting as r
 from ..services.audit import journaliser
 
@@ -122,6 +122,8 @@ def verbatims(recherche: str | None = None, note: str | None = None, f: r.Filtre
 def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | None = None, recherche: str | None = None,
              note: str | None = None, pas: str = "jour", f: r.Filtres = Depends(filtres), db: Session = Depends(get_db),
              u: Utilisateur = Depends(lecteurs)):
+    if vue == "sondages_complets":
+        return _sondages_complets(f, db, u, format)
     if vue == "dimension":
         if dim not in DIMENSIONS:
             raise HTTPException(400, "Axe inconnu.")
@@ -156,6 +158,23 @@ def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | 
     else:
         raise HTTPException(400, "Format attendu : xlsx ou csv.")
     return Response(contenu, media_type=type_, headers={"Content-Disposition": f'attachment; filename="{nom}"'})
+
+
+def _sondages_complets(f: r.Filtres, db: Session, u: Utilisateur, format: str):
+    """Une ligne par client sondé, une feuille par questionnaire (réponses, commentaires, corrections, contrôles)."""
+    if not a_droit(db, u, "reporting.sondages_complets"):
+        raise HTTPException(403, "Vous n'avez pas le droit d'exporter les sondages complets.")
+    if format != "xlsx":
+        raise HTTPException(400, "Les sondages complets s'exportent en Excel (une feuille par questionnaire).")
+    lot = r.charger(db, f)  # périmètre du rôle et du site déjà appliqué par les filtres
+    feuilles = sondages_complets.construire(db, lot.entrees, voir_numeros=a_droit(db, u, "reporting.voir_numeros"))
+    contenu, ecrites = fichiers.classeur(feuilles)
+    journaliser(db, u.id, "export.sondages_complets", f"lancement:{f.lancement_id}" if f.lancement_id else "reporting",
+                apres={"debut": str(f.debut), "fin": str(f.fin), "campagne_id": f.campagne_id, "lignes": sum(ecrites.values())})
+    db.commit()
+    nom = f"SONDOO_sondages_complets{'_lancement' + str(f.lancement_id) if f.lancement_id else ''}_{f.debut:%Y%m%d}-{f.fin:%Y%m%d}.xlsx"
+    return Response(contenu, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{nom}"'})
 
 
 # --- Clients très insatisfaits (F-06) ---------------------------------------------------

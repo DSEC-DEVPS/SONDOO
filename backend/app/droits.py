@@ -72,6 +72,7 @@ PERMISSIONS: list[tuple[str, str, tuple[str, ...]]] = [
     ("supervision.signalements", "Traiter les signalements des agents", (S,)),
 
     ("reporting.consulter", "Voir les tableaux de bord, verbatims et exports de son périmètre", (G, R, S, A, L)),
+    ("reporting.sondages_complets", "Exporter les sondages complets (réponses, commentaires, corrections, contrôles)", (G, R, S, L)),
     ("reporting.voir_numeros", "Voir les numéros des clients en clair", SUIVI),
     ("reporting.clients", "Suivre les clients très insatisfaits", (G, R)),
     ("reporting.rapports", "Voir les rapports mensuels", (G, R, L)),

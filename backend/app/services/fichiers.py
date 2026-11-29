@@ -9,6 +9,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -36,6 +37,9 @@ def classeur(feuilles: dict[str, tuple[list[str], list[list]]]) -> tuple[bytes, 
         for k, morceau in enumerate(morceaux):
             titre = (nom if k == 0 else f"{nom} ({k + 1})")[:31]
             ws = wb.create_sheet(titre)
+            ws.freeze_panes = "A2"  # en-tête toujours visible
+            for i, h in enumerate(entetes, start=1):
+                ws.column_dimensions[get_column_letter(i)].width = min(max(len(str(h)), 10) + 2, 45)
             gras = []
             for h in entetes:
                 c = WriteOnlyCell(ws, value=h)
