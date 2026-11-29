@@ -115,6 +115,8 @@ def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | 
              u: Utilisateur = Depends(lecteurs)):
     if vue == "sondages_complets":
         return _sondages_complets(f, db, u, format)
+    if vue == "tout":
+        return _tout(f, db, u, format, recherche, note)
     if vue == "dimension":
         if dim not in DIMENSIONS:
             raise HTTPException(400, "Axe inconnu.")
@@ -149,6 +151,80 @@ def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | 
     else:
         raise HTTPException(400, "Format attendu : xlsx ou csv.")
     return Response(contenu, media_type=type_, headers={"Content-Disposition": f'attachment; filename="{nom}"'})
+
+
+LIBELLES_DIMENSIONS = {"campagne": "Campagne", "lancement": "Lancement", "ligne": "Ligne", "service": "Service", "site": "Site",
+                       "groupe": "Groupe", "conseiller": "Conseiller", "motif": "Motif", "canal": "Canal", "agent": "Agent"}
+
+
+def _filtres_appliques(db: Session, f: r.Filtres) -> list[list]:
+    lignes = [["Période", f"du {f.debut:%d/%m/%Y} au {f.fin:%d/%m/%Y}"]]
+    p = f.precedente()
+    lignes.append(["Période de comparaison", f"du {p.debut:%d/%m/%Y} au {p.fin:%d/%m/%Y}"])
+    if f.campagne_id:
+        c = db.get(Campagne, f.campagne_id)
+        lignes.append(["Campagne", c.nom if c else f.campagne_id])
+    if f.lancement_id:
+        lignes.append(["Lancement", f"#{f.lancement_id}"])
+    if f.agent_id:
+        a = db.get(Utilisateur, f.agent_id)
+        lignes.append(["Agent sondeur", a.nom if a else f.agent_id])
+    for cle in ("ligne", *r.AXES_DONNEES):
+        if getattr(f, cle):
+            lignes.append([LIBELLES_DIMENSIONS.get(cle, cle.capitalize()), getattr(f, cle)])
+    return lignes
+
+
+def _tout(f: r.Filtres, db: Session, u: Utilisateur, format: str, recherche: str | None, note: str | None):
+    """Tout le tableau de bord en un classeur, selon les filtres : synthèse et comparaison, séries, axes, COPC, agents,
+    verbatims. Chaque feuille reprend le calcul de son onglet à l'écran."""
+    if format != "xlsx":
+        raise HTTPException(400, "L'export complet du tableau de bord se fait en Excel (une feuille par tableau).")
+    lot = r.charger(db, f)
+    feuilles: dict[str, tuple[list[str], list[list]]] = {}
+    s = r.synthese(db, f, lot)
+    synth = [[libelle, fn(s["indicateurs"][k]) if fn else s["indicateurs"][k],
+              fn(s["indicateurs_precedents"][k]) if fn else s["indicateurs_precedents"][k]]
+             for k, libelle, fn in fichiers.COLONNES_INDICATEURS]
+    for l in synth:
+        l.append(round(l[1] - l[2], 1) if isinstance(l[1], (int, float)) and isinstance(l[2], (int, float)) else None)
+    feuilles["Filtres"] = (["Filtre", "Valeur"], _filtres_appliques(db, f))
+    feuilles["Synthèse"] = (["Indicateur", "Période", "Période précédente", "Écart"], synth)
+    if (f.fin - f.debut).days <= 366:
+        feuilles["Jour par jour"] = fichiers.tableau_indicateurs("Jour", "jour", r.serie_jours(db, f, lot))
+    else:
+        feuilles["Jour par jour"] = (["Note"], [["Période de plus d'un an : la série jour par jour n'est pas calculée."]])
+    if f.agent_id or f.agents_autorises is not None or any(getattr(f, a) for a in (*r.AXES_DONNEES, "ligne", "lancement_id")):
+        feuilles["Mois par mois"] = (["Note"], [["La série mensuelle ne se filtre que par campagne (elle repose sur les "
+                                                 "agrégats mensuels) : retirez les autres filtres pour l'obtenir."]])
+    else:
+        feuilles["Mois par mois"] = fichiers.tableau_indicateurs("Mois", "mois", r.serie_mois(
+            db, f"{f.debut:%Y-%m}", f"{f.fin:%Y-%m}", f.campagne_id, f.campagnes_autorisees))
+    for dim in DIMENSIONS:
+        feuilles[f"Par {LIBELLES_DIMENSIONS[dim].lower()}"] = fichiers.tableau_indicateurs(
+            LIBELLES_DIMENSIONS[dim], "valeur", r.par_dimension(db, f, dim, lot))
+    mois = f"{f.fin:%Y-%m}"
+    copc = r.copc(db, mois, f.campagne_id, campagnes=f.campagnes_autorisees)
+    feuilles[f"COPC {mois}"] = (["Campagne", "Ligne", "Objectif mensuel", "Sondés du mois", "Atteinte (%)",
+                                 "Projection fin de mois", "Atteinte projetée (%)"],
+                                [[x["campagne"], x["ligne"], x["objectif"], x["sondes"], fichiers.pourcent(x["atteinte"]),
+                                  x["projection"], fichiers.pourcent(x["atteinte_projetee"])] for x in copc])
+    prod = r.productivite(db, f)
+    feuilles["Agents"] = (["Agent", "Tentatives", "Sondés", "Heures de présence", "Sondés par heure",
+                           "Durée moyenne déclarée (s)", "Issues signalées"],
+                          [[p["agent"], p["tentatives"], p["sondes"], p["heures_presence"], p["sondes_par_heure"],
+                            p["duree_moyenne_s"], p["signalees"]] for p in prod])
+    verb = r.verbatims(db, f, recherche, note, anonyme=_anonyme(db, u), limite=100_000)
+    feuilles["Verbatims"] = (["Date", "Campagne", "Ligne", "Question", "Verbatim", "Satisfaction", "Agent"],
+                             [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["note"], v["agent"]]
+                              for v in verb])
+    contenu, ecrites = fichiers.classeur(feuilles)
+    journaliser(db, u.id, "export.tableau_de_bord", "reporting",
+                apres={"debut": str(f.debut), "fin": str(f.fin), "campagne_id": f.campagne_id, "feuilles": len(feuilles)})
+    db.commit()
+    nom = f"SONDOO_tableau_de_bord_{f.debut:%Y%m%d}-{f.fin:%Y%m%d}.xlsx"
+    return Response(contenu, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{nom}"'})
 
 
 def _sondages_complets(f: r.Filtres, db: Session, u: Utilisateur, format: str):

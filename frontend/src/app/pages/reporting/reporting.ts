@@ -58,6 +58,8 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
           <button class="primary" style="align-self:flex-end" (click)="appliquer()">Appliquer</button>
           @if (nbFiltres()) { <button class="ghost" style="align-self:flex-end" (click)="effacer()">Effacer les filtres</button> }
           <span class="spacer"></span>
+          <button style="align-self:flex-end" (click)="exporter('tout')"
+            title="Excel : filtres, synthèse avec comparaison, jour par jour, mois par mois, chaque axe, COPC, agents et verbatims, selon les filtres ci-contre.">Tout exporter</button>
           @if (auth.peut('reporting.sondages_complets')) {
             <button style="align-self:flex-end" (click)="exporter('sondages_complets')"
               title="Excel : une ligne par client sondé, une feuille par questionnaire, avec réponses, commentaires, corrections et contrôles. Suit les filtres ci-contre.">Exporter les sondages complets</button>

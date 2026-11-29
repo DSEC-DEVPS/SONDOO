@@ -5,7 +5,7 @@ Migrations : **0005 à 0008**, appliquées automatiquement au démarrage de l'AP
 Sauvegardez la base avant de mettre à jour.
 
 Vérifications faites :
-- **Tests automatiques** : 120 tests passent, contre 63 au départ.
+- **Tests automatiques** : 121 tests passent, contre 63 au départ.
 - **Migrations sur MariaDB 10.11** :
   - la base de départ est au schéma reçu (0004), avec un lancement validé par l'ancien code ;
   - les migrations ont été appliquées, annulées, puis réappliquées ;
@@ -151,6 +151,18 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 - Les numéros des clients apparaissent **en clair pour toute personne qui a accès à un écran ou à un export**, lecteur compris : colonne « Numéro », numéros cités dans les commentaires, verbatims, contre-appels, suivi des clients.
 - Techniquement, la permission « Voir les numéros des clients en clair » (`reporting.voir_numeros`) est désormais donnée **par défaut à tous les profils**. Sur une installation existante, elle est accordée **une seule fois** au démarrage à tous les profils, personnalisés compris.
 - Le masquage reste disponible si un jour il le faut : l'administrateur retire cette permission à un profil, ou à un compte par dérogation, dans la matrice des droits. Un retrait fait dans l'écran n'est jamais annulé au démarrage suivant.
+
+---
+
+## Tout le tableau de bord en un export (demande du 29 novembre)
+
+- Un bouton **« Tout exporter »** en haut du Reporting télécharge un seul classeur Excel qui suit les filtres en cours. Il contient :
+  - **Filtres** : les filtres appliqués et la période de comparaison ;
+  - **Synthèse** : chaque indicateur sur la période, sur la période précédente, et l'écart (en points pour les pourcentages) ;
+  - **Jour par jour** et **Mois par mois** : tous les indicateurs. La série mensuelle ne se filtre que par campagne ; avec d'autres filtres, la feuille l'explique ;
+  - **une feuille par axe** : campagne, lancement, ligne, service, site, groupe, conseiller, motif, canal, agent ;
+  - **COPC** du mois de fin de période, **Agents** (productivité) et **Verbatims**.
+- Le périmètre et les droits de l'utilisateur s'appliquent, comme à l'écran, et l'export est journalisé. Les exports tableau par tableau restent disponibles.
 
 ---
 

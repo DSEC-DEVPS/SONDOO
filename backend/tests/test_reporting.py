@@ -155,3 +155,28 @@ def test_conservation(client, db):
     # Le journal garde la trace de l'export ; un gestionnaire n'y a pas accès
     assert db.scalar(select(func.count()).select_from(Fichier).where(Fichier.type == "archive")) == 2
     assert client.get("/api/conservation/historique", headers=connecter(client, "gestionnaire")).status_code == 403
+
+
+def test_export_tout_le_tableau_de_bord(client, db):
+    import io
+
+    from openpyxl import load_workbook
+
+    _jeu(client, db)
+    g = connecter(client, "gestionnaire")
+    r = client.get("/api/reporting/export", headers=g, params={"vue": "tout"})
+    assert r.status_code == 200, r.text
+    wb = load_workbook(io.BytesIO(r.content))
+    noms = wb.sheetnames
+    assert noms[:4] == ["Filtres", "Synthèse", "Jour par jour", "Mois par mois"]
+    assert {"Par campagne", "Par ligne", "Par conseiller", "Par agent", "Agents", "Verbatims"} <= set(noms)
+    assert any(n.startswith("COPC ") for n in noms)
+    synth = {l[0]: l for l in wb["Synthèse"].iter_rows(min_row=2, values_only=True)}
+    attendu = client.get("/api/reporting/synthese", headers=g).json()["indicateurs"]
+    assert synth["Sondées"][1] == attendu["sondees"]
+    # Les filtres sont appliqués et rappelés ; la série mensuelle s'explique quand elle ne peut pas suivre
+    r = client.get("/api/reporting/export", headers=g, params={"vue": "tout", "ligne": "Facturation"})
+    wb = load_workbook(io.BytesIO(r.content))
+    assert ("Ligne", "Facturation") in list(wb["Filtres"].iter_rows(min_row=2, values_only=True))
+    assert "ne se filtre que par campagne" in wb["Mois par mois"]["A2"].value
+    assert client.get("/api/reporting/export", headers=g, params={"vue": "tout", "format": "csv"}).status_code == 400

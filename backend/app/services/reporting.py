@@ -214,17 +214,17 @@ def taux(c: dict) -> dict:
     }
 
 
-def synthese(db: Session, f: Filtres) -> dict:
+def synthese(db: Session, f: Filtres, lot: "Lot | None" = None) -> dict:
     """F-01 : indicateurs de la période et de la période précédente, pour la comparaison."""
-    actuel = taux(compteurs(db, charger(db, f).entrees))
+    actuel = taux(compteurs(db, (lot or charger(db, f)).entrees))
     precedent = taux(compteurs(db, charger(db, f.precedente()).entrees))
     p = f.precedente()
     return {"periode": {"debut": f.debut, "fin": f.fin}, "precedente": {"debut": p.debut, "fin": p.fin},
             "indicateurs": actuel, "indicateurs_precedents": precedent}
 
 
-def serie_jours(db: Session, f: Filtres) -> list[dict]:
-    lot = charger(db, f)
+def serie_jours(db: Session, f: Filtres, lot: "Lot | None" = None) -> list[dict]:
+    lot = lot or charger(db, f)
     defs = _Definitions(db)
     par_jour: dict[date, list[Entree]] = defaultdict(list)
     for e in lot.entrees:
@@ -248,8 +248,8 @@ def _cle_dimension(lot: Lot, e: Entree, dim: str) -> str:
     return (e.donnees or {}).get(dim) or "(non renseigné)"
 
 
-def par_dimension(db: Session, f: Filtres, dim: str) -> list[dict]:
-    lot = charger(db, f)
+def par_dimension(db: Session, f: Filtres, dim: str, lot: "Lot | None" = None) -> list[dict]:
+    lot = lot or charger(db, f)
     defs = _Definitions(db)
     groupes: dict[str, list[Entree]] = defaultdict(list)
     if dim == "agent":
