@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
+import { dateParDefaut } from '../../core/campagnes';
 
 export const STATUTS_LANCEMENT: Record<string, [string, string]> = {
   calcule: ['À valider', 'warn'], valide: ['Ouvert', 'info'], cloture: ['Clôturé', ''], annule: ['Annulé', 'danger'],
@@ -22,16 +23,19 @@ export const STATUTS_LANCEMENT: Record<string, [string, string]> = {
           <div class="row">
             <label class="field">Campagne
               <select [ngModel]="campagneId" (ngModelChange)="choisirCampagne($event)">@for (c of campagnes(); track c.id) { <option [ngValue]="c.id">{{ c.nom }}</option> }</select></label>
-            <label class="field">{{ type() === 'oe' ? 'Début de la semaine' : 'Date de référence' }} <input type="date" [(ngModel)]="jour" /></label>
-            @if (type() === 'chaud' || type() === 'svi') {
+            <label class="field">{{ cap()?.jours_fenetre === 7 ? 'Début de la semaine' : 'Date de référence' }} <input type="date" [(ngModel)]="jour" /></label>
+            @if (cap()?.capacite) {
               <label class="field">Capacité de ce jour <input type="number" class="num" min="1" [(ngModel)]="capacite" [placeholder]="parametres()?.capacite ?? ''" /></label>
             }
-            @if (type() === 'oe') {
+            @if (cap()?.volume) {
               <label class="field">Volume à tirer <input type="number" class="num" min="1" [(ngModel)]="volume" [placeholder]="parametres()?.volume_oe ?? ''" /></label>
             }
             <button class="primary" style="align-self:flex-end" [disabled]="enCours()" (click)="lancer(false)">Calculer la base</button>
           </div>
-          @if (type() === 'chaud' || type() === 'svi') {
+          @if (cap() && !cap()!.calculette && !cap()!.volume) {
+            <p class="sub" style="margin-top:8px">{{ cap()!.strategie_libelle }}.</p>
+          }
+          @if (cap()?.capacite) {
             <p class="sub" style="margin-top:8px">Laissez la capacité vide pour utiliser celle de la campagne ({{ parametres()?.capacite ?? 'non renseignée' }}). Une valeur saisie ici ne vaut que pour ce lancement, par exemple un jour où l'équipe est incomplète.</p>
           }
           @if (erreur()) {
@@ -69,11 +73,13 @@ export class Lancements {
   capacite: number | null = null;
   volume: number | null = null;
   parametres = signal<any>(null);
-  type = computed(() => this.campagnes().find((c) => c.id === this.campagneIdSig())?.type);
+  /** Ce que le modèle de la campagne choisie demande au lancement (capacité, volume…). */
+  cap = computed(() => this.campagnes().find((c) => c.id === this.campagneIdSig())?.capacites ?? null);
   private campagneIdSig = signal<number | null>(null);
 
   constructor() {
     this.http.get<any[]>('/api/campagnes').subscribe((c) => {
+      c = c.filter((x) => x.actif && x.capacites);
       this.campagnes.set(c);
       if (c[0]) this.choisirCampagne(c[0].id);
     });
@@ -84,11 +90,8 @@ export class Lancements {
     this.campagneId = id;
     this.campagneIdSig.set(id);
     this.capacite = this.volume = null;
-    const type = this.campagnes().find((c) => c.id === id)?.type;
-    const d = new Date();
-    // J-1, ou le lundi de la semaine précédente pour l'OE
-    d.setDate(d.getDate() - (type === 'oe' ? ((d.getDay() + 6) % 7) + 7 : 1));
-    this.jour = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    // J-1, ou le lundi de la semaine précédente selon le modèle
+    this.jour = dateParDefaut(this.campagnes().find((c) => c.id === id)?.capacites);
     this.http.get<any>(`/api/campagnes/${id}`).subscribe((f) => this.parametres.set(f.parametres_quota));
   }
 

@@ -1,7 +1,7 @@
 """Génère des exports fictifs de la veille pour essayer les 5 campagnes de SONDOO.
 
 Clôtures et créations (froid, chaud), créations de la semaine précédente (OE), tickets digitaux, e-mail et
-interventions Dimelo (Dimelo), export SVI (SVI).
+interventions Dimelo (Dimelo), export SVI (SVI), et souscriptions Max It (source déclarée de l'exemple).
 
 Usage : python scripts/generer_demo.py <dossier> [nombre_de_clotures] [date AAAA-MM-JJ]
 Les fichiers ont les en-têtes réels des exports (cahier des charges, 3.2).
@@ -124,6 +124,19 @@ def dimelo(rng: random.Random, n: int, jour: date):
     return [social] + tickets_s, [mail] + tickets_m, [inter] + interventions
 
 
+def maxit(rng: random.Random, n: int, jour: date) -> list[list[str]]:
+    """Export fictif « Souscriptions Max It », pour l'exemple de campagne créée par paramétrage (source déclarée)."""
+    entetes = ["N° Souscription", "MSISDN", "Date souscription", "Offre", "Canal de souscription", "Statut", "Agence"]
+    offres = ["Max It Pro", "Max It Famille", "Max It Jeunes", "Max It Test interne"]
+    lignes = [entetes]
+    for i in range(n):
+        h = datetime.combine(jour, datetime.min.time()) + timedelta(minutes=rng.randrange(8 * 60, 20 * 60))
+        lignes.append([f"MX{jour:%y%m%d}{i:05d}", numero(rng), h.strftime("%d/%m/%Y %H:%M:%S"),
+                       rng.choices(offres, [50, 30, 18, 2])[0], rng.choices(["USSD", "Application", "Agence"], [50, 35, 15])[0],
+                       rng.choices(["Validée", "Annulée", "En attente"], [85, 10, 5])[0], f"Bamako {rng.randrange(1, 7)}"])
+    return lignes
+
+
 def main() -> None:
     dossier = Path(sys.argv[1] if len(sys.argv) > 1 else "depot")
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 2500
@@ -142,6 +155,9 @@ def main() -> None:
     _ecrire(dossier / f"tickets_digitaux_{hier:%Y%m%d}.csv", s_[0], s_[1:])
     _ecrire(dossier / f"tickets_email_{hier:%Y%m%d}.csv", m_[0], m_[1:])
     _ecrire(dossier / f"interventions_dimelo_{hier:%Y%m%d}.csv", i_[0], i_[1:])
+    # Source déclarée de l'exemple Max It (chargée seulement si la source est déclarée : scripts/exemple_max_it.py)
+    x = maxit(rng, n // 4, hier)
+    _ecrire(dossier / f"souscriptions_maxit_{hier:%Y%m%d}.csv", x[0], x[1:])
 
 
 if __name__ == "__main__":

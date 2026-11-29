@@ -5,28 +5,15 @@ from datetime import date, timedelta
 
 from sqlalchemy import func, select
 
+from app.exemple_max_it import DEFINITION as DEFINITION_MAXIT
+from app.exemple_max_it import QUESTIONNAIRE
+from app.exemple_max_it import SOURCE as SOURCE_MAXIT
 from app.models import Campagne, Entree, SrcGenerique
 
 from .conftest import connecter
 
 HIER = date.today() - timedelta(days=1)
 
-SOURCE_MAXIT = {
-    "code": "maxit_souscriptions",
-    "nom": "Souscriptions Max It (exemple)",
-    "description": "Export fictif des souscriptions Max It, pour la démonstration.",
-    "colonnes": [
-        {"cle": "numero_souscription", "libelle": "N° Souscription", "type": "texte"},
-        {"cle": "msisdn", "libelle": "MSISDN", "type": "numero"},
-        {"cle": "date_souscription", "libelle": "Date souscription", "type": "date"},
-        {"cle": "offre", "libelle": "Offre", "type": "texte"},
-        {"cle": "canal", "libelle": "Canal de souscription", "type": "texte"},
-        {"cle": "statut", "libelle": "Statut", "type": "texte"},
-    ],
-    "colonne_numero": "msisdn",
-    "colonnes_date": ["date_souscription"],
-    "signature": ["N° Souscription", "MSISDN", "Offre"],
-}
 
 ENTETES = "N° Souscription;MSISDN;Date souscription;Offre;Canal de souscription;Statut;Agence"
 
@@ -39,37 +26,7 @@ def _csv(lignes):
     return (ENTETES + "\n" + "\n".join(lignes)).encode("utf-8")
 
 
-DEFINITION_MAXIT = {
-    "sources": [{"source": "maxit_souscriptions", "fenetre": {"colonnes": ["date_souscription"], "jours": 1},
-                 "recence": ["date_souscription"], "libelle": "souscriptions",
-                 "absence": "Aucune souscription Max It chargée pour le {jour}."}],
-    "completude": {"mode": "chaque"},
-    "date_par_defaut": "veille",
-    "decoupage": {"type": "regles", "regles": [], "defaut": {"champ": "canal", "rejet": "canal absent"}},
-    "filtres": [{"action": "garder", "rejet": "souscription non validée",
-                 "si": {"champ": "statut", "op": "dans", "valeur": {"param": "statuts_retenus"}}},
-                {"action": "exclure", "rejet": "offre exclue",
-                 "si": {"champ": "offre", "op": "contient", "valeur": {"param": "offre_exclue"}}}],
-    "donnees": {"offre": {"colonne": "offre"}, "canal": {"colonne": "canal"},
-                "date_ticket": {"date_jj": {"colonnes": ["date_souscription"]}}, "agence": {"colonne": "Agence"}},
-    "dedoublonnage": "numero", "unicite": "numero",
-    "dimensionnement": {"strategie": "volume"},
-    "bases": None,
-    "entonnoir": {"chargement": "Souscriptions chargées pour la date", "selection": "Après filtres Max It"},
-    "parametres": [
-        {"cle": "statuts_retenus", "libelle": "Statuts retenus", "type": "liste", "defaut": ["Validée"]},
-        {"cle": "offre_exclue", "libelle": "Exclure les offres contenant", "type": "texte", "defaut": ""},
-    ],
-}
 
-QUESTIONNAIRE = {
-    "accroche": {"fr": "Bonjour, vous avez souscrit à {offre} le {date_ticket} par {canal}.", "bm": ""},
-    "consentement": {"fr": "Acceptez-vous de répondre à deux questions ?", "bm": ""},
-    "sections": [{"titre": "Satisfaction", "questions": [
-        {"code": "Q1", "type": "oui_non", "texte": {"fr": "La souscription s'est-elle bien passée ?", "bm": ""},
-         "obligatoire": True, "options": [{"valeur": "Oui", "libelle": "Oui"}, {"valeur": "Non", "libelle": "Non"}]}]}],
-    "cloture": {"fr": "Merci.", "bm": ""},
-}
 
 
 def _declarer(client, h):
@@ -223,3 +180,16 @@ def test_campagne_max_it_sans_code(client, db):
     assert f["details"]["controle"] == "ok", f
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/reporting/fichiers/{f['id']}", headers=resp).content))
     assert "sources/source_maxit_souscriptions.xlsx" in z.namelist()
+
+
+def test_installation_exemple(client, db):
+    """Le script d'exemple installe une campagne prête à lancer, et peut être relancé sans effet."""
+    from app.exemple_max_it import installer
+    from app.services import modeles as mod
+    c1 = installer(db, None)
+    c2 = installer(db, None)
+    assert c1.id == c2.id
+    definition, v = mod.definition_campagne(db, c1)
+    assert v.statut == "publie" and mod.verifier(db, definition) == []
+    g = connecter(client, "gestionnaire")
+    assert client.get(f"/api/campagnes/{c1.id}", headers=g).json()["capacites"]["volume"] is True

@@ -46,6 +46,8 @@ def demo(client, db, tmp_path):
     finally:
         sys.argv = argv
     for f in sorted(tmp_path.iterdir()):
+        if f.name.startswith("souscriptions_maxit"):
+            continue  # source de l'exemple Max It, déclarée par test_sources_declarees
         lot = sources.charger(db, f.name, f.read_bytes(), "televersement")
         assert lot.statut == "charge", (f.name, lot.erreurs)
     return db

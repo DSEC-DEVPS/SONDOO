@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { Auth, LIBELLES_ROLES, Role } from './core/auth';
+import { ListeCampagnes } from './core/campagnes';
 import { Icone } from './shared/icone';
 
 interface Lien {
@@ -32,6 +33,7 @@ const MENU: Section[] = [
     titre: 'Paramétrage',
     liens: [
       { lien: '/sources', libelle: 'Données sources', icone: 'sources', roles: ['admin', 'gestionnaire', 'responsable'] },
+      { lien: '/modeles', libelle: 'Modèles de campagne', icone: 'modeles', roles: CONFIGURENT_CAMPAGNES },
       { lien: '/referentiels', libelle: 'Référentiels questionnaires', icone: 'referentiels', roles: CONFIGURENT_CAMPAGNES },
     ],
   },
@@ -101,6 +103,9 @@ function ecrirePreference(cle: string, v: boolean) {
                       <span class="puce" aria-hidden="true"></span><span class="txt">{{ c.nom }}</span>
                       @if (!c.actif) { <span class="etat">inactive</span> }
                     </a>
+                  }
+                  @if (auth.a('responsable')) {
+                    <a routerLink="/modeles" [queryParams]="{ nouvelle: 1 }" class="campagne nouvelle"><span class="txt">+ Nouvelle campagne</span></a>
                   }
                 }
               </div>
@@ -222,6 +227,7 @@ function ecrirePreference(cle: string, v: boolean) {
     a.campagne { padding: 7px 16px 7px 24px; font-size: 13px; color: #ccc; }
     .puce { width: 8px; height: 8px; border: 2px solid #666; flex-shrink: 0; }
     a.campagne.on .puce, a.campagne:hover .puce { border-color: var(--orange); background: var(--orange); }
+    a.campagne.nouvelle { color: #999; font-style: italic; }
     .etat { font-size: 11px; color: #888; }
     .pastille { background: var(--orange); color: #000; font-size: 11px; font-weight: 700; min-width: 20px; height: 20px; padding: 0 6px;
       display: grid; place-items: center; }
@@ -275,7 +281,8 @@ function ecrirePreference(cle: string, v: boolean) {
 export class Shell {
   auth = inject(Auth);
   private http = inject(HttpClient);
-  campagnes = signal<{ id: number; nom: string; actif: boolean }[]>([]);
+  private liste = inject(ListeCampagnes);
+  campagnes = this.liste.campagnes;
   alertes = signal<any[]>([]);
   alertesOuvertes = signal(false);
   compteurs = signal<Record<string, number>>({});
@@ -312,7 +319,7 @@ export class Shell {
       document.removeEventListener('keydown', fermer);
     });
     if (this.voitAlertes) {
-      this.http.get<any[]>('/api/campagnes').subscribe((c) => this.campagnes.set(c));
+      this.liste.recharger();
       // Les alertes sont calculées par le serveur ; l'écran les relit au rythme des autres écrans de suivi
       const lireAlertes = () => this.http.get<any[]>('/api/supervision/alertes').subscribe({ next: (a) => this.alertes.set(a), error: () => {} });
       lireAlertes();

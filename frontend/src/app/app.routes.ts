@@ -16,6 +16,8 @@ export const routes: Routes = [
       { path: '', pathMatch: 'full', loadComponent: () => import('./pages/accueil').then((m) => m.Accueil) },
       { path: 'sources', canActivate: [roles('admin', ...PILOTAGE)], loadComponent: () => import('./pages/pilotage/sources').then((m) => m.Sources) },
       { path: 'campagnes/:id', canActivate: [roles(...SUIVI)], loadComponent: () => import('./pages/pilotage/campagne').then((m) => m.CampagnePage) },
+      { path: 'modeles', canActivate: [roles(...SUIVI)], loadComponent: () => import('./pages/pilotage/modeles').then((m) => m.Modeles) },
+      { path: 'modeles/:id', canActivate: [roles(...SUIVI)], loadComponent: () => import('./pages/pilotage/modele').then((m) => m.ModelePage) },
       { path: 'referentiels', canActivate: [roles(...SUIVI)], loadComponent: () => import('./pages/pilotage/referentiels').then((m) => m.Referentiels) },
       { path: 'lancements', canActivate: [roles(...SUIVI)], loadComponent: () => import('./pages/pilotage/lancements').then((m) => m.Lancements) },
       { path: 'lancements/:id', canActivate: [roles(...SUIVI)], loadComponent: () => import('./pages/pilotage/lancement').then((m) => m.LancementPage) },

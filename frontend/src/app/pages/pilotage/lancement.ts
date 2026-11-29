@@ -91,7 +91,7 @@ export const STATUTS_ENTREE: Record<string, string> = {
             <p class="sub" style="margin-top:8px">Le quota final ne peut pas descendre sous l'échantillon ni dépasser le disponible@if (detail()?.capacite) {, et le total doit égaler la capacité ({{ detail().capacite }})}. Chaque modification est enregistrée.
               L'avancement du mois aide à décider où mettre plus de volume.</p>
             @if (l.instantane?.parametres_quota_campagne) {
-              <p class="sub">Paramètres changés pour ce lancement : capacité {{ l.instantane.parametres_quota.capacite ?? '—' }} (campagne : {{ l.instantane.parametres_quota_campagne.capacite ?? '—' }})@if (l.type === 'oe') {, volume {{ l.instantane.parametres_quota.volume_oe }}}.</p>
+              <p class="sub">Paramètres changés pour ce lancement : capacité {{ l.instantane.parametres_quota.capacite ?? '—' }} (campagne : {{ l.instantane.parametres_quota_campagne.capacite ?? '—' }})@if (l.capacites?.volume) {, volume {{ l.instantane.parametres_quota.volume_oe }}}.</p>
             }
           </div>
         } @else if (av(); as av) {

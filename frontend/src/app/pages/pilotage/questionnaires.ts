@@ -9,7 +9,6 @@ import { Definition, Reponses } from '../../shared/moteur';
 import { Changement, QuestionnaireView } from '../../shared/questionnaire-view';
 
 const STATUTS: Record<string, [string, string]> = { brouillon: ['brouillon', 'warn'], publie: ['publiée', 'ok'], archive: ['archivée', ''] };
-const BASES_SVI = ['GLOBALE', 'ABANDON', 'AVEC SORTIE'];
 
 @Component({
   selector: 'app-questionnaires',
@@ -32,8 +31,8 @@ const BASES_SVI = ['GLOBALE', 'ABANDON', 'AVEC SORTIE'];
           @if (formulaire() === 'copie') {
             <label class="field">Vers la campagne <select [(ngModel)]="cibleId">@for (c of campagnes(); track c.id) { <option [ngValue]="c.id">{{ c.nom }}</option> }</select></label>
           }
-          @if (typeCible() === 'svi') {
-            <label class="field">Base <select [(ngModel)]="base">@for (b of basesSvi; track b) { <option>{{ b }}</option> }</select></label>
+          @if (basesCible().length) {
+            <label class="field">Base <select [(ngModel)]="base">@for (b of basesCible(); track b) { <option>{{ b }}</option> }</select></label>
           }
           <button class="primary" [disabled]="!nom.trim()" (click)="formulaire() === 'nouveau' ? creer() : dupliquer()">
             {{ formulaire() === 'nouveau' ? 'Créer le brouillon' : 'Créer la copie' }}</button>
@@ -76,7 +75,7 @@ const BASES_SVI = ['GLOBALE', 'ABANDON', 'AVEC SORTIE'];
             <div class="gauche">
               @if (mode() === 'visuel') {
                 @if (brouillonCourant(); as d) {
-                  <app-editeur-questionnaire [definition]="d" (definitionChange)="majDefinition($event)"
+                  <app-editeur-questionnaire [definition]="d" (definitionChange)="majDefinition($event)" [variables]="variables()"
                     [lectureSeule]="v.statut !== 'brouillon' || !pilote()" (erreur)="erreur.set($event)" />
                 }
               } @else {
@@ -125,9 +124,8 @@ export class Questionnaires {
   jsonErreur = signal('');
   json = '';
   nom = '';
-  base = 'GLOBALE';
+  base = '';
   cibleId: number | null = null;
-  basesSvi = BASES_SVI;
   fictive = { service: '7400', site: 'CM', motif: 'Réclamation facture', date_ticket: '24/10/2026', canal: 'WhatsApp',
     groupe: 'BACKOFFICE_CM', agent: 'Aminata' };
 
@@ -141,10 +139,14 @@ export class Questionnaires {
     });
   }
 
-  typeCible() {
-    if (this.formulaire() === 'copie') return this.campagnes().find((c) => c.id === this.cibleId)?.type;
-    return this.campagne().type;
+  /** Bases de la campagne cible, d'après son modèle (le SVI en a trois ; la plupart des modèles aucune). */
+  basesCible(): string[] {
+    const c = this.formulaire() === 'copie' ? this.campagnes().find((x) => x.id === this.cibleId) : this.campagne();
+    const bases = c?.capacites?.bases ?? [];
+    if (bases.length && !bases.includes(this.base)) this.base = bases[bases.length - 1];
+    return bases;
   }
+  variables = computed(() => [...(this.campagne()?.capacites?.variables ?? []), 'agent']);
   statut(s: string) {
     return STATUTS[s] ?? [s, ''];
   }
@@ -254,7 +256,7 @@ export class Questionnaires {
   }
   async creer() {
     try {
-      const r = await firstValueFrom(this.http.post<any>(this.base_url(), { nom: this.nom, base: this.typeCible() === 'svi' ? this.base : null }));
+      const r = await firstValueFrom(this.http.post<any>(this.base_url(), { nom: this.nom, base: this.basesCible().length ? this.base : null }));
       this.formulaire.set(null);
       this.nom = '';
       this.ok('Questionnaire créé en brouillon.');
@@ -264,7 +266,7 @@ export class Questionnaires {
   async dupliquer() {
     try {
       const r = await firstValueFrom(this.http.post<any>(`${this.base_url()}/${this.choisi().id}/dupliquer`,
-        { campagne_id: this.cibleId, nom: this.nom, base: this.typeCible() === 'svi' ? this.base : null }));
+        { campagne_id: this.cibleId, nom: this.nom, base: this.basesCible().length ? this.base : null }));
       this.formulaire.set(null);
       this.ok(`Copie créée en brouillon dans la campagne ${this.campagnes().find((c) => c.id === r.campagne_id)?.nom}.`);
       this.nom = '';

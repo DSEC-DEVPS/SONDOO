@@ -24,7 +24,7 @@ const OPERATEURS: Record<string, string> = {
     @let d = definition();
     <details class="bloc" open>
       <summary>Scripts lus par l'agent</summary>
-      <p class="sub">Variables remplies depuis l'entrée : @for (v of variables; track v) { <code>{{ '{' + v + '}' }}</code> }</p>
+      <p class="sub">Variables remplies depuis l'entrée : @for (v of variables(); track v) { <code>{{ '{' + v + '}' }}</code> }</p>
       @for (s of scripts; track s[0]) {
         <div class="script">
           <div class="lbl">{{ s[1] }}</div>
@@ -211,7 +211,8 @@ export class EditeurQuestionnaire {
   erreur = output<string>();
 
   scripts: [Script, string][] = [['accroche', 'Accroche'], ['consentement', 'Question de consentement'], ['cloture', 'Clôture']];
-  variables = VARIABLES;
+  /** Données gardées sur l'entrée par le modèle de la campagne, plus le nom de l'agent. */
+  variables = input<string[]>(VARIABLES);
   indicateurs = INDICATEURS;
   libellesTypes = LIBELLES_TYPES;
   types = Object.entries(LIBELLES_TYPES);
