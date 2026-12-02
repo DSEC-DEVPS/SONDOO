@@ -145,7 +145,7 @@ def rapport_mensuel(db: Session, mois: str, auteur: int | None = None) -> Fichie
     feuilles["Agents"] = (["Agent", "Tentatives", "Sondés", "Heures de présence", "Sondés par heure", "Durée moyenne (s)", "Issues signalées"],
                           [[p["agent"], p["tentatives"], p["sondes"], p["heures_presence"], p["sondes_par_heure"], p["duree_moyenne_s"], p["signalees"]] for p in prod])
     verb = r.verbatims(db, f, limite=5000)
-    feuilles["Verbatims"] = (["Date", "Campagne", "Ligne", "Question", "Verbatim", "Satisfaction"],
-                             [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["note"]] for v in verb])
+    feuilles["Verbatims"] = (["Date", "Campagne", "Ligne", "Question", "Verbatim", "CSAT", "NPS", "FCR"],
+                             [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["csat"], v["nps"], v["fcr"]] for v in verb])
     contenu, _ = classeur(feuilles)
     return enregistrer(db, "rapport_mensuel", f"SONDOO_rapport_{mois}.xlsx", contenu, auteur, {"mois": mois})

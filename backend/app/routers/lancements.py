@@ -85,6 +85,51 @@ def lister(campagne_id: int | None = None, statut: str | None = None, db: Sessio
     return [_l(db, l) for l in db.scalars(stmt)]
 
 
+def _visibles_stmt(db: Session, u: Utilisateur):
+    stmt = select(Lancement)
+    visibles = perimetre.lancements_visibles(db, u)
+    if visibles is not None:
+        stmt = stmt.where(Lancement.id.in_(visibles or {-1}))
+    return stmt
+
+
+@router.get("/filtres")
+def filtres_liste(db: Session = Depends(get_db), u: Utilisateur = Depends(lecture)):
+    """Choix des filtres de la liste, tirés des seuls lancements visibles : un site sans vision globale ne découvre
+    ni les sites ni les statuts des lancements qu'il ne voit pas."""
+    ids = select(_visibles_stmt(db, u).subquery().c.id)
+    statuts = sorted(db.scalars(select(Lancement.statut).where(Lancement.id.in_(ids)).distinct()))
+    sites = set(db.scalars(select(Lancement.site_executant_id).where(Lancement.id.in_(ids)).distinct()))
+    sites |= set(db.scalars(select(Campagne.site_id).join(Lancement, Lancement.campagne_id == Campagne.id)
+                            .where(Lancement.id.in_(ids)).distinct()))
+    sites.discard(None)
+    return {"statuts": statuts,
+            "sites": sorted(({"id": s.id, "nom": s.nom} for s in db.scalars(select(Site).where(Site.id.in_(sites or {-1})))),
+                            key=lambda x: x["nom"])}
+
+
+@router.get("/page")
+def page_lancements(du: date | None = None, au: date | None = None, statut: str | None = None, site_id: int | None = None,
+                    page: int = 1, taille: int = 10, db: Session = Depends(get_db), u: Utilisateur = Depends(lecture)):
+    """Liste paginée : date de référence du … au …, statut, site (gestionnaire ou exécutant), dans le périmètre."""
+    taille = max(1, min(taille, 100))
+    stmt = _visibles_stmt(db, u)
+    if du:
+        stmt = stmt.where(Lancement.date_reference >= du)
+    if au:
+        stmt = stmt.where(Lancement.date_reference <= au)
+    if statut:
+        stmt = stmt.where(Lancement.statut.in_(statut.split(",")))
+    if site_id:
+        geres = select(Campagne.id).where(Campagne.site_id == site_id)
+        stmt = stmt.where((Lancement.site_executant_id == site_id) | Lancement.campagne_id.in_(geres))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    pages = max(1, -(-total // taille))
+    page = max(1, min(page, pages))
+    lignes = db.scalars(stmt.order_by(Lancement.id.desc()).offset((page - 1) * taille).limit(taille))
+    return {"total": total, "page": page, "pages": pages, "taille": taille, "lignes": [_l(db, l) for l in lignes]}
+
+
 class LancementIn(BaseModel):
     campagne_id: int
     date_reference: date | None = None
@@ -239,6 +284,29 @@ def entrees(lid: int, statut: str | None = None, db: Session = Depends(get_db), 
              "nb_tentatives": e.nb_tentatives, "prochaine_tentative_a": e.prochaine_tentative_a,
              "rappel_a": e.rappel_a, "reservee_par": nom, "attribuee_a": e.attribuee_a, "donnees": e.donnees}
             for e, nom in db.execute(stmt)]
+
+
+@router.get("/{lid}/entrees/page")
+def entrees_page(lid: int, statut: str | None = None, page: int = 1, taille: int = 10, db: Session = Depends(get_db),
+                 u: Utilisateur = Depends(lecture)):
+    """Entrées d'un statut, page par page (sans plafond)."""
+    _lancement(db, lid, u)
+    taille = max(1, min(taille, 100))
+    base = select(Entree).where(Entree.lancement_id == lid)
+    if statut:
+        base = base.where(Entree.statut.in_(statut.split(",")))
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    pages = max(1, -(-total // taille))
+    page = max(1, min(page, pages))
+    stmt = select(Entree, Utilisateur.nom).outerjoin(Utilisateur, Utilisateur.id == Entree.reservee_par) \
+        .where(Entree.lancement_id == lid).order_by(Entree.id).offset((page - 1) * taille).limit(taille)
+    if statut:
+        stmt = stmt.where(Entree.statut.in_(statut.split(",")))
+    return {"total": total, "page": page, "pages": pages, "taille": taille, "lignes": [
+        {"id": e.id, "ligne": e.ligne, "numero": masquer(db, e.numero, u), "statut": e.statut,
+         "nb_tentatives": e.nb_tentatives, "prochaine_tentative_a": e.prochaine_tentative_a,
+         "rappel_a": e.rappel_a, "reservee_par": nom, "attribuee_a": e.attribuee_a, "donnees": e.donnees}
+        for e, nom in db.execute(stmt)]}
 
 
 @router.get("/entrees/{eid}")

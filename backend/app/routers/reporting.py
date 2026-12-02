@@ -136,8 +136,8 @@ def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | 
         lignes = [[p["agent"], p["tentatives"], p["sondes"], p["heures_presence"], p["sondes_par_heure"], p["duree_moyenne_s"], p["signalees"]] for p in data]
     elif vue == "verbatims":
         data = r.verbatims(db, f, recherche, note, anonyme=_anonyme(db, u), limite=100_000)
-        entetes = ["Date", "Campagne", "Ligne", "Question", "Verbatim", "Satisfaction", "Agent"]
-        lignes = [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["note"], v["agent"]] for v in data]
+        entetes = ["Date", "Campagne", "Ligne", "Question", "Verbatim", "CSAT", "NPS", "FCR", "Agent"]
+        lignes = [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["csat"], v["nps"], v["fcr"], v["agent"]] for v in data]
     else:
         raise HTTPException(400, "Tableau inconnu.")
     nom = f"SONDOO_{vue}{'_' + dim if vue == 'dimension' else ''}_{f.debut:%Y%m%d}-{f.fin:%Y%m%d}"
@@ -215,8 +215,8 @@ def _tout(f: r.Filtres, db: Session, u: Utilisateur, format: str, recherche: str
                           [[p["agent"], p["tentatives"], p["sondes"], p["heures_presence"], p["sondes_par_heure"],
                             p["duree_moyenne_s"], p["signalees"]] for p in prod])
     verb = r.verbatims(db, f, recherche, note, anonyme=_anonyme(db, u), limite=100_000)
-    feuilles["Verbatims"] = (["Date", "Campagne", "Ligne", "Question", "Verbatim", "Satisfaction", "Agent"],
-                             [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["note"], v["agent"]]
+    feuilles["Verbatims"] = (["Date", "Campagne", "Ligne", "Question", "Verbatim", "CSAT", "NPS", "FCR", "Agent"],
+                             [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["csat"], v["nps"], v["fcr"], v["agent"]]
                               for v in verb])
     contenu, ecrites = fichiers.classeur(feuilles)
     journaliser(db, u.id, "export.tableau_de_bord", "reporting",

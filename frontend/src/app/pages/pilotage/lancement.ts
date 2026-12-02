@@ -7,6 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
 import { Assignation } from '../../shared/assignation';
 import { FicheEntree } from '../../shared/fiche-entree';
+import { Pagination } from '../../shared/pagination';
 import { telecharger } from '../../shared/telechargement';
 import { STATUTS_LANCEMENT } from './lancements';
 
@@ -17,7 +18,7 @@ export const STATUTS_ENTREE: Record<string, string> = {
 
 @Component({
   selector: 'app-lancement',
-  imports: [DatePipe, DecimalPipe, PercentPipe, KeyValuePipe, FormsModule, FicheEntree, Assignation, RouterLink],
+  imports: [DatePipe, DecimalPipe, PercentPipe, KeyValuePipe, FormsModule, FicheEntree, Assignation, RouterLink, Pagination],
   template: `
     <div class="page">
       @if (l(); as l) {
@@ -155,10 +156,11 @@ export const STATUTS_ENTREE: Record<string, string> = {
               <div class="table-wrap" style="margin-top:12px"><table>
                 <tr><th>N°</th><th>Ligne</th><th>Numéro</th><th>Statut</th><th class="n">Tentatives</th><th>Prochaine tentative</th><th>Réservée par</th><th>Motif</th></tr>
                 @for (e of entrees(); track e.id) {
-                  <tr class="clic" (click)="entree.set(e.id)"><td>{{ e.id }}</td><td>{{ e.ligne }}</td><td class="mono">{{ e.numero }}</td><td>{{ libStatut(e.statut) }}</td><td class="n">{{ e.nb_tentatives }}</td>
+                  <tr class="clic" [class.choisie]="entree() === e.id" [attr.aria-selected]="entree() === e.id" (click)="entree.set(e.id)"><td>{{ e.id }}</td><td>{{ e.ligne }}</td><td class="mono">{{ e.numero }}</td><td>{{ libStatut(e.statut) }}</td><td class="n">{{ e.nb_tentatives }}</td>
                     <td>{{ (e.rappel_a ?? e.prochaine_tentative_a) | date: 'dd/MM HH:mm' }}</td><td>{{ e.reservee_par }}</td><td class="sub">{{ e.donnees?.motif }}</td></tr>
                 }
               </table></div>
+              <app-pagination [page]="pageEntrees().page" [pages]="pageEntrees().pages" [total]="pageEntrees().total" [taille]="pageEntrees().taille" (changer)="filtrer(filtre()!, false, $event)" />
             }
           </div>
         }
@@ -197,6 +199,7 @@ export class LancementPage {
   maj = signal(new Date());
   rejeu = signal<any>(null);
   entree = signal<number | null>(null);
+  pageEntrees = signal({ page: 1, pages: 1, total: 0, taille: 10 });
 
   l = computed(() => this.detail());
   grille = computed<any[]>(() => this.detail()?.grille ?? []);
@@ -247,7 +250,7 @@ export class LancementPage {
       }
       if (d.statut !== 'calcule') {
         this.av.set(await firstValueFrom(this.http.get(`/api/lancements/${this.id()}/avancement`)));
-        if (this.filtre()) this.filtrer(this.filtre()!, false);
+        if (this.filtre()) this.filtrer(this.filtre()!, false, this.pageEntrees().page); // reste sur la même page
       }
       this.maj.set(new Date());
     } catch (e) {
@@ -255,14 +258,17 @@ export class LancementPage {
     }
   }
 
-  filtrer(s: string, basculer = true) {
+  filtrer(s: string, basculer = true, page = 1) {
     if (basculer && this.filtre() === s) {
       this.filtre.set(null);
       this.entrees.set([]);
       return;
     }
     this.filtre.set(s);
-    this.http.get<any[]>(`/api/lancements/${this.id()}/entrees`, { params: { statut: s } }).subscribe((e) => this.entrees.set(e));
+    this.http.get<any>(`/api/lancements/${this.id()}/entrees/page`, { params: { statut: s, page, taille: 10 } }).subscribe((r) => {
+      this.entrees.set(r.lignes);
+      this.pageEntrees.set(r);
+    });
   }
 
   async ajuster(g: any, valeur: number) {

@@ -128,3 +128,7 @@ tr.err td { background: var(--danger-soft); }
 .empty { color: var(--muted); padding: 24px; text-align: center; }
 .mono { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: .03em; }
 kbd { font-family: inherit; font-size: 11px; font-weight: 400; border: 1px solid currentColor; padding: 0 4px; opacity: .7; }
+
+/* Ligne ouverte dans une fiche : le voyant reste visible tant que la fiche est ouverte */
+tr.choisie td { background: var(--accent-soft); }
+tr.choisie td:first-child { box-shadow: inset 4px 0 0 var(--orange); font-weight: 600; }

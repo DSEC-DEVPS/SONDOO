@@ -164,16 +164,23 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
           <div class="card">
             <div class="row">
               <input placeholder="Rechercher un mot-clé" [(ngModel)]="recherche" (keyup.enter)="chargerVerbatims()" style="flex:1; max-width:360px" />
-              <select [(ngModel)]="note" (ngModelChange)="chargerVerbatims()"><option [ngValue]="null">Toutes les notes</option>
-                <option value="insatisfaits">Clients insatisfaits</option><option value="satisfaits">Clients satisfaits</option></select>
+              <select [(ngModel)]="note" (ngModelChange)="chargerVerbatims()"><option [ngValue]="null">Toutes les réponses</option>
+                <optgroup label="CSAT"><option value="csat_insatisfaits">Insatisfaits, notes 1 et 2 (DSAT)</option><option value="csat_satisfaits">Satisfaits, notes 4 et 5</option></optgroup>
+                <optgroup label="NPS"><option value="nps_detracteurs">Détracteurs, 0 à 6</option><option value="nps_promoteurs">Promoteurs, 9 et 10</option></optgroup>
+                <optgroup label="FCR"><option value="fcr_non">Non résolus au 1er contact</option><option value="fcr_oui">Résolus au 1er contact</option></optgroup></select>
               <button (click)="chargerVerbatims()">Rechercher</button><span class="spacer"></span>
               <button (click)="exporter('verbatims', { recherche, note })">Excel</button>
             </div>
             <p class="sub">{{ verbatims().length }} verbatims@if (auth.est('lecteur')) { , anonymisés }.</p>
             @for (v of verbatims(); track $index) {
-              <div class="verbatim" [class.neg]="v.rang !== null && v.rang <= 2" [class.pos]="v.rang !== null && v.rang >= 4">
+              <div class="verbatim" [class.neg]="v.sens < 0" [class.pos]="v.sens > 0">
                 <div class="txt">« {{ v.texte }} »</div>
-                <div class="sub">{{ v.date | date: 'dd/MM/yyyy' }} · {{ v.campagne }} · {{ v.ligne }} · {{ v.question }} @if (v.note) { · <strong>{{ v.note }}</strong> }</div>
+                <div class="sub">{{ v.date | date: 'dd/MM/yyyy' }} · {{ v.campagne }} · {{ v.ligne }} · {{ v.question }}</div>
+                <div class="notes-ind">
+                  <span [class.vide]="!v.csat"><b>CSAT</b> {{ v.csat ?? '—' }}</span>
+                  <span [class.vide]="!v.nps"><b>NPS</b> {{ v.nps ?? '—' }}</span>
+                  <span [class.vide]="!v.fcr"><b>FCR</b> {{ v.fcr ?? '—' }}</span>
+                </div>
               </div>
             } @empty { <p class="empty">Aucun verbatim.</p> }
           </div>
@@ -251,6 +258,10 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
     .verbatim.neg { border-left-color: var(--danger); }
     .verbatim.pos { border-left-color: var(--ok); }
     .verbatim .txt { margin-bottom: 2px; }
+    .notes-ind { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 12px; }
+    .notes-ind span { border: 1px solid var(--border); padding: 1px 8px; }
+    .notes-ind span b { margin-right: 4px; }
+    .notes-ind span.vide { color: var(--muted); border-style: dashed; }
   `,
 })
 export class Reporting {

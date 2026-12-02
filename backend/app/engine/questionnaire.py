@@ -177,6 +177,7 @@ def violations(definition: dict, reponses: dict, final: bool = False) -> list[di
 def valider_definition(definition: dict) -> list[str]:
     erreurs = []
     codes: list[str] = []
+    porteurs: dict[str, str] = {}  # indicateur → question qui le porte : une seule par questionnaire
     for q in questions(definition):
         code = q.get("code")
         if not code:
@@ -188,6 +189,11 @@ def valider_definition(definition: dict) -> list[str]:
             erreurs.append(f"{code} : type inconnu « {q.get('type')} ».")
         if q.get("indicateur") and q["indicateur"] not in INDICATEURS:
             erreurs.append(f"{code} : indicateur inconnu « {q['indicateur']} ».")
+        elif q.get("indicateur") in porteurs:
+            erreurs.append(f"{code} : l'indicateur {q['indicateur']} est déjà porté par {porteurs[q['indicateur']]}. "
+                           "Une seule question par indicateur : retirez l'indicateur de l'une des deux.")
+        elif q.get("indicateur"):
+            porteurs[q["indicateur"]] = code
         if q.get("type") in ("echelle", "choix_unique", "choix_multiple", "liste") and not q.get("options"):
             erreurs.append(f"{code} : la liste de réponses est vide.")
         cond = q.get("condition")

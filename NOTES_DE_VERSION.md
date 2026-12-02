@@ -5,7 +5,7 @@ Migrations : **0005 à 0009**, appliquées automatiquement au démarrage de l'AP
 Sauvegardez la base avant de mettre à jour.
 
 Vérifications faites :
-- **Tests automatiques** : 129 tests passent, contre 63 au départ.
+- **Tests automatiques** : 134 tests passent, contre 63 au départ.
 - **Migrations sur MariaDB 10.11** :
   - la base de départ est au schéma reçu (0004), avec un lancement validé par l'ancien code ;
   - les migrations ont été appliquées, annulées, puis réappliquées ;
@@ -202,6 +202,28 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 - Les points sont reliés sans trou : une période sans donnée est sautée, une vraie valeur 0 est tracée à 0.
 
 **Migration 0009** : nombre d'essais, date de rappel et lien vers l'anomalie sur les contrôles ; compteur DSAT mensuel. Les contre-appels déjà « injoignables » reçoivent 1 essai. Testée sur MariaDB (appliquée, annulée, réappliquée ; `alembic check` sans écart).
+
+---
+
+## Indicateurs, verbatims et liste des lancements (demande du 2 décembre, suite)
+
+**Une question par indicateur**
+- Dans un questionnaire, chaque indicateur (CSAT, NPS, FCR) est porté par une seule question. L'éditeur grise l'indicateur déjà pris (« déjà sur Q1 ») ; l'enregistrement et la publication refusent un doublon avec un message clair. Dupliquer une question ou l'ajouter depuis la bibliothèque ne recopie pas un indicateur déjà porté.
+- Aucun questionnaire existant n'est concerné : tous ont au plus une question par indicateur.
+
+**Verbatims**
+- Une colonne par indicateur : **CSAT** (libellé de la réponse), **NPS** (note et catégorie, par exemple « 4 · détracteur »), **FCR** (Oui / Non), à l'écran et dans les exports. La colonne reste vide si le questionnaire n'a pas l'indicateur. La DSAT se lit dans la colonne CSAT (notes 1 et 2).
+- Filtre par indicateur : CSAT insatisfaits (DSAT) ou satisfaits, NPS détracteurs (0–6) ou promoteurs (9–10), FCR non résolus ou résolus. Il fonctionne pour une campagne sans CSAT (Max It).
+- **Correction** : le commentaire demandé sur une réponse précise (« Commentaire sur « Non » ») n'apparaissait pas dans les verbatims. Il y figure désormais, avec « sur « Non » » à côté de la question.
+
+**Page Lancements**
+- Filtres : date de référence du … au …, statut, site (gestionnaire ou exécutant). Les choix proposés viennent des seuls lancements que l'utilisateur voit : un site sans vision globale ne découvre ni d'autres sites ni d'autres statuts. Un filtre qui n'aurait qu'un choix n'est pas affiché.
+- Pagination par 10, avec le total. La limite cachée des 100 derniers lancements disparaît.
+- Un clic sur la ligne ouvre le lancement (Ctrl ou clic molette : nouvel onglet). Filtres et page sont gardés dans l'adresse.
+
+**Détail d'un lancement, entrées par statut**
+- Pagination par 10 pour chaque statut ; la limite cachée de 1 000 entrées disparaît.
+- La ligne de l'entrée ouverte dans la fiche reste surlignée (barre orange), y compris après une modification ou un rafraîchissement.
 
 ---
 

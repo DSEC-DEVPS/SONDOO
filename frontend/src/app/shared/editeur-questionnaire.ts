@@ -79,7 +79,8 @@ function conditionsSimples(d: Definition): Condition[] {
                   </select></label>
                 <label class="field">Indicateur
                   <select [ngModel]="q.indicateur ?? ''" (ngModelChange)="majQ(si, qi, 'indicateur', $event || undefined)" [disabled]="lectureSeule()">
-                    <option value="">—</option>@for (i of indicateurs; track i) { <option>{{ i }}</option> }
+                    <option value="">—</option>@for (i of indicateurs; track i) {
+                      <option [value]="i" [disabled]="!!porteur(i, q.code)">{{ i }}@if (porteur(i, q.code); as p) { · déjà sur {{ p }} }</option> }
                   </select></label>
                 <label class="chk"><input type="checkbox" [ngModel]="!!q.obligatoire" (ngModelChange)="majQ(si, qi, 'obligatoire', $event)" [disabled]="lectureSeule()" /> Obligatoire</label>
                 @if (q.type !== 'texte') { <span class="sub" title="Proposé à l'agent sur toutes les questions sauf le texte libre">Commentaire facultatif toujours proposé</span> }
@@ -335,6 +336,7 @@ export class EditeurQuestionnaire {
     this.modifier((d) => {
       const q = structuredClone(b.definition);
       if (toutesQuestions(d).some((x) => x.code === q.code)) q.code = this.nouveauCode(d);
+      if (q.indicateur && toutesQuestions(d).some((x) => x.indicateur === q.indicateur)) delete q.indicateur; // déjà porté
       d.sections[s].questions.push(q);
     });
     this.ouverte.set({ s, q: this.definition().sections[s].questions.length - 1 });
@@ -343,6 +345,7 @@ export class EditeurQuestionnaire {
     this.modifier((d) => {
       const q = structuredClone(d.sections[s].questions[i]);
       q.code = this.nouveauCode(d);
+      delete q.indicateur; // l'indicateur reste sur l'original : une seule question par indicateur
       d.sections[s].questions.splice(i + 1, 0, q);
     });
     this.ouverte.set({ s, q: i + 1 });
@@ -387,6 +390,10 @@ export class EditeurQuestionnaire {
       return;
     }
     this.ouverte.set(vers);
+  }
+  /** Une seule question par indicateur : code de l'autre question qui porte déjà cet indicateur. */
+  porteur(indicateur: string, code: string): string | null {
+    return toutesQuestions(this.definition()).find((x) => x.indicateur === indicateur && x.code !== code)?.code ?? null;
   }
   private conditionsInvalides() {
     const vues: string[] = [];

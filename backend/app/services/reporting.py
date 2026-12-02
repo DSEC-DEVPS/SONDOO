@@ -430,6 +430,52 @@ def anonymiser(texte: str | None) -> str | None:
     return _NUMERO.sub("•• •• •• ••", texte) if texte else texte
 
 
+# Filtres des verbatims : un choix par indicateur (l'ancien « insatisfaits / satisfaits » vise le CSAT)
+FILTRES_VERBATIMS = {
+    "csat_insatisfaits": ("CSAT", lambda n: n is not None and n <= 2),
+    "csat_satisfaits": ("CSAT", lambda n: n is not None and n >= 4),
+    "nps_detracteurs": ("NPS", lambda n: n is not None and n <= 6),
+    "nps_promoteurs": ("NPS", lambda n: n is not None and n >= 9),
+    "fcr_non": ("FCR", lambda v: v == "Non"),
+    "fcr_oui": ("FCR", lambda v: v == "Oui"),
+}
+FILTRES_VERBATIMS["insatisfaits"] = FILTRES_VERBATIMS["csat_insatisfaits"]
+FILTRES_VERBATIMS["satisfaits"] = FILTRES_VERBATIMS["csat_satisfaits"]
+
+
+def categorie_nps(note: int) -> str:
+    return "promoteur" if note >= 9 else "passif" if note >= 7 else "détracteur"
+
+
+def notes_indicateurs(indicateurs: dict, valeurs: dict) -> dict:
+    """Réponse du client à chaque question d'indicateur de son questionnaire : valeur de filtre et libellé affiché."""
+    res = {}
+    if (q := indicateurs.get("CSAT")) and valeurs.get(q["code"]) not in (None, ""):
+        v = valeurs[q["code"]]
+        res["CSAT"] = (rang(q, v), libelle(q, v) or str(v))
+    if (q := indicateurs.get("NPS")) and valeurs.get(q["code"]) not in (None, ""):
+        try:
+            n = int(valeurs[q["code"]])
+            res["NPS"] = (n, f"{n} · {categorie_nps(n)}")
+        except (TypeError, ValueError):
+            pass
+    if (q := indicateurs.get("FCR")) and valeurs.get(q["code"]) not in (None, ""):
+        v = valeurs[q["code"]]
+        res["FCR"] = (v, libelle(q, v) or str(v))
+    return res
+
+
+def _sens(notes: dict) -> int:
+    """Couleur du verbatim : CSAT (1-2 négatif, 4-5 positif), à défaut NPS (détracteur, promoteur)."""
+    if "CSAT" in notes and notes["CSAT"][0] is not None:
+        r = notes["CSAT"][0]
+        return -1 if r <= 2 else 1 if r >= 4 else 0
+    if "NPS" in notes:
+        n = notes["NPS"][0]
+        return -1 if n <= 6 else 1 if n >= 9 else 0
+    return 0
+
+
 def verbatims(db: Session, f: Filtres, recherche: str | None = None, note: str | None = None, anonyme: bool = False,
               limite: int = 500) -> list[dict]:
     lot = charger(db, f)
@@ -437,6 +483,7 @@ def verbatims(db: Session, f: Filtres, recherche: str | None = None, note: str |
     sondees = {e.id: e for e in lot.entrees if e.statut == "sondee"}
     noms = {u.id: u.nom for u in db.scalars(select(Utilisateur))}
     mots = [m for m in (recherche or "").lower().split() if m]
+    filtre = FILTRES_VERBATIMS.get(note or "")
     res = []
     reponses: dict[int, list[Reponse]] = defaultdict(list)
     for lot_ids in _en_lots(list(sondees)):
@@ -445,30 +492,35 @@ def verbatims(db: Session, f: Filtres, recherche: str | None = None, note: str |
     for eid, rs in reponses.items():
         e = sondees[eid]
         d = defs(e.questionnaire_version_id)
-        qcsat = d["indicateurs"].get("CSAT")
-        valeurs = {r.question: r.valeur for r in rs}
-        rg = rang(qcsat, valeurs.get(qcsat["code"])) if qcsat else None
-        if note == "insatisfaits" and not (rg is not None and rg <= 2):
-            continue
-        if note == "satisfaits" and not (rg is not None and rg >= 4):
-            continue
+        notes = notes_indicateurs(d["indicateurs"], {r.question: r.valeur for r in rs})
+        if filtre and not (filtre[0] in notes and filtre[1](notes[filtre[0]][0])):
+            continue  # sans réponse à l'indicateur filtré, le verbatim n'est pas retenu
         for r in rs:
             q = d["questions"].get(r.question, {})
-            textes = []
+            intitule = f"{r.question} · {(q.get('texte') or {}).get('fr', '')}"
+            textes = []  # (texte, question affichée)
             if q.get("type") == "texte" and r.valeur:
-                textes.append(str(r.valeur))
+                textes.append((str(r.valeur), intitule))
             if r.precision and (r.valeur == AUTRE or (isinstance(r.valeur, list) and AUTRE in r.valeur)):
-                textes.append(f"Autre : {r.precision}")
+                textes.append((f"Autre : {r.precision}", intitule))
             if r.commentaire:
-                textes.append(r.commentaire)
-            for t in textes:
+                textes.append((r.commentaire, intitule))
+            # Commentaire demandé sur une réponse précise (« Commentaire sur « Non » »)
+            choisies = r.valeur if isinstance(r.valeur, list) else [r.valeur]
+            for v, t in (r.commentaires_choix or {}).items():
+                if (t or "").strip() and v in choisies:
+                    textes.append((t.strip(), f"{intitule} · sur « {libelle(q, v) or v} »"))
+            for t, question in textes:
                 if mots and not all(m in t.lower() for m in mots):
                     continue
                 l = lot.lancements[e.lancement_id]
                 res.append({"entree_id": None if anonyme else e.id, "date": e.final_le, "campagne": lot.campagnes[l.campagne_id].nom,
-                            "ligne": e.ligne, "question": f"{r.question} · {(q.get('texte') or {}).get('fr', '')}",
+                            "ligne": e.ligne, "question": question,
                             "texte": anonymiser(t) if anonyme else t,
-                            "note": libelle(qcsat, valeurs.get(qcsat["code"])) if qcsat else None, "rang": rg, "agent": noms.get(lot.agent_final.get(e.id))})
+                            "csat": notes.get("CSAT", (None, None))[1], "rang": notes.get("CSAT", (None, None))[0],
+                            "nps": notes.get("NPS", (None, None))[1], "fcr": notes.get("FCR", (None, None))[1],
+                            "sens": _sens(notes),
+                            "agent": noms.get(lot.agent_final.get(e.id))})
     res.sort(key=lambda x: x["date"], reverse=True)
     return res[:limite]
 

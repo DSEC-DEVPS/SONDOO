@@ -92,7 +92,7 @@ def test_droits_et_verbatims(client, db):
     _jeu(client, db)
     g = connecter(client, "gestionnaire")
     v = client.get("/api/reporting/verbatims", headers=g, params={"recherche": "facture"}).json()
-    assert len(v) == 1 and "76 12 34 56" in v[0]["texte"] and v[0]["note"] == "Très insatisfait"
+    assert len(v) == 1 and "76 12 34 56" in v[0]["texte"] and v[0]["csat"] == "Très insatisfait"
     # Par défaut, le lecteur voit les numéros comme tout le monde
     lec = connecter(client, "lecteur")
     vl = client.get("/api/reporting/verbatims", headers=lec).json()
