@@ -53,13 +53,11 @@ export const STATUTS_LANCEMENT: Record<string, [string, string]> = {
         <div class="filtres-liste">
           <label class="field">Date de référence du <input type="date" [ngModel]="f().du" (ngModelChange)="filtrer({ du: $event })" /></label>
           <label class="field">au <input type="date" [ngModel]="f().au" (ngModelChange)="filtrer({ au: $event })" /></label>
-          @if (options().statuts.length > 1) {
-            <label class="field">Statut
-              <select [ngModel]="f().statut" (ngModelChange)="filtrer({ statut: $event })">
-                <option value="">Tous</option>@for (s of options().statuts; track s) { <option [value]="s">{{ statut(s)[0] }}</option> }
-              </select></label>
-          }
-          @if (options().sites.length > 1) {
+          <label class="field">Statut
+            <select [ngModel]="f().statut" (ngModelChange)="filtrer({ statut: $event })">
+              <option value="">Tous</option>@for (s of options().statuts; track s) { <option [value]="s">{{ statut(s)[0] }}</option> }
+            </select></label>
+          @if (options().vision_globale || options().sites.length > 1) {
             <label class="field">Site (gestionnaire ou exécutant)
               <select [ngModel]="f().site" (ngModelChange)="filtrer({ site: $event })">
                 <option value="">Tous</option>@for (s of options().sites; track s.id) { <option [value]="'' + s.id">{{ s.nom }}</option> }
@@ -93,7 +91,7 @@ export class Lancements {
   campagnes = signal<any[]>([]);
   private route = inject(ActivatedRoute);
   lancements = signal<any[]>([]);
-  options = signal<{ statuts: string[]; sites: { id: number; nom: string }[] }>({ statuts: [], sites: [] });
+  options = signal<{ statuts: string[]; sites: { id: number; nom: string }[]; vision_globale?: boolean }>({ statuts: [], sites: [] });
   f = signal({ du: '', au: '', statut: '', site: '' });
   pagination = signal({ page: 1, pages: 1, total: 0, taille: TAILLE });
   charge = signal(false);
@@ -116,7 +114,7 @@ export class Lancements {
       this.campagnes.set(c);
       if (c[0]) this.choisirCampagne(c[0].id);
     });
-    this.http.get<any>('/api/lancements/filtres').subscribe((o) => this.options.set(o));
+    this.http.get<any>('/api/lancements/filtres').subscribe({ next: (o) => this.options.set(o), error: (e) => this.erreur.set(messageErreur(e)) });
     // Filtres et page dans l'adresse : en revenant d'un lancement, la liste est celle qu'on avait laissée
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((q) => {
       this.f.set({ du: q.get('du') ?? '', au: q.get('au') ?? '', statut: q.get('statut') ?? '', site: q.get('site') ?? '' });

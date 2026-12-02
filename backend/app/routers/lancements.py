@@ -103,7 +103,7 @@ def filtres_liste(db: Session = Depends(get_db), u: Utilisateur = Depends(lectur
     sites |= set(db.scalars(select(Campagne.site_id).join(Lancement, Lancement.campagne_id == Campagne.id)
                             .where(Lancement.id.in_(ids)).distinct()))
     sites.discard(None)
-    return {"statuts": statuts,
+    return {"statuts": statuts, "vision_globale": perimetre.vision_globale(db, u),
             "sites": sorted(({"id": s.id, "nom": s.nom} for s in db.scalars(select(Site).where(Site.id.in_(sites or {-1})))),
                             key=lambda x: x["nom"])}
 

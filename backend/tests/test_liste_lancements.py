@@ -44,7 +44,7 @@ def test_liste_filtres_pagination_et_perimetre(client, db):
     assert [x["id"] for x in client.get("/api/lancements/page", headers=g, params={"site_id": as_id}).json()["lignes"]] == [lk["id"]]
     # Choix des filtres : la vision globale voit tous les statuts et sites des lancements
     o = client.get("/api/lancements/filtres", headers=g).json()
-    assert set(o["statuts"]) == {"valide", "cloture", "calcule"}
+    assert set(o["statuts"]) == {"valide", "cloture", "calcule"} and o["vision_globale"] is True
     assert {s["nom"] for s in o["sites"]} == {"Siège", "Kayes", "Appel sortant"}
 
     # Kayes ne voit que son lancement, et ses filtres ne révèlent rien d'autre
@@ -52,7 +52,7 @@ def test_liste_filtres_pagination_et_perimetre(client, db):
     assert [x["id"] for x in rk_page["lignes"]] == [lk["id"]]
     assert client.get("/api/lancements/page", headers=rk, params={"site_id": siege}).json()["total"] == 0
     o = client.get("/api/lancements/filtres", headers=rk).json()
-    assert o["statuts"] == ["valide"] and {s["nom"] for s in o["sites"]} == {"Kayes", "Appel sortant"}
+    assert o["statuts"] == ["valide"] and o["vision_globale"] is False and {s["nom"] for s in o["sites"]} == {"Kayes", "Appel sortant"}
 
     # Entrées d'un lancement, page par page
     e1 = client.get(f"/api/lancements/{lk['id']}/entrees/page", headers=rk, params={"taille": 4}).json()

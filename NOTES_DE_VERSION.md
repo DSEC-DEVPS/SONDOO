@@ -217,7 +217,7 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 - **Correction** : le commentaire demandé sur une réponse précise (« Commentaire sur « Non » ») n'apparaissait pas dans les verbatims. Il y figure désormais, avec « sur « Non » » à côté de la question.
 
 **Page Lancements**
-- Filtres : date de référence du … au …, statut, site (gestionnaire ou exécutant). Les choix proposés viennent des seuls lancements que l'utilisateur voit : un site sans vision globale ne découvre ni d'autres sites ni d'autres statuts. Un filtre qui n'aurait qu'un choix n'est pas affiché.
+- Filtres : date de référence du … au …, statut, site (gestionnaire ou exécutant). Les choix proposés viennent des seuls lancements que l'utilisateur voit : un site sans vision globale ne découvre ni d'autres sites ni d'autres statuts. Le filtre Statut est toujours affiché ; le filtre Site l'est pour la vision globale (et l'administrateur), ou dès que l'utilisateur voit des lancements de plus d'un site.
 - Pagination par 10, avec le total. La limite cachée des 100 derniers lancements disparaît.
 - Un clic sur la ligne ouvre le lancement (Ctrl ou clic molette : nouvel onglet). Filtres et page sont gardés dans l'adresse.
 
