@@ -157,7 +157,7 @@ export function violations(d: Definition, reponses: Reponses, final = false): Vi
 }
 
 export const OPERATEURS: Record<string, string> = {
-  eq: 'est', ne: "n'est pas", in: 'est parmi', not_in: "n'est pas parmi", repondu: 'a une réponse', lte: '≤', gte: '≥',
+  eq: 'est', ne: "n'est pas", in: "est l'une de", not_in: "n'est aucune de", repondu: 'a une réponse', lte: '≤', gte: '≥',
 };
 
 export const OPTIONS_NPS: Option[] = Array.from({ length: 11 }, (_, i) => ({ valeur: String(i), libelle: String(i) }));

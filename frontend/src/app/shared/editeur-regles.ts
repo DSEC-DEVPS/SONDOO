@@ -1,10 +1,8 @@
 import { HttpClient } from '@angular/common/http';
-import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, effect, inject, input, model, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import {
-  AUTRE, Condition, Definition, OPERATEURS, OPTIONS_NPS, OPTIONS_OUI_NON, Option, Question, Regle, toutesQuestions,
-} from './moteur';
+import { GroupeCondition, enGroupe, estGroupe, operateursPour, optionsDe, simplifier, valeurParDefaut } from './groupe-condition';
+import { Condition, Definition, OPERATEURS, Question, Regle, toutesQuestions } from './moteur';
 
 interface Analyse { structure: string[]; erreurs: string[]; avertissements: string[]; notes: string[] }
 type Partie = 'si' | 'alors';
@@ -12,7 +10,7 @@ type Partie = 'si' | 'alors';
 /** Règles de cohérence entre questions : « si … alors … doit être vrai », bloquantes ou à justifier. */
 @Component({
   selector: 'app-editeur-regles',
-  imports: [FormsModule, NgTemplateOutlet],
+  imports: [FormsModule, GroupeCondition],
   template: `
     <div class="intro sub">
       Une règle dit : <strong>quand « Si » est vrai, « Alors » doit l'être aussi</strong>. Elle s'applique dès que toutes ses
@@ -54,44 +52,9 @@ type Partie = 'si' | 'alors';
         <div class="phrase">{{ phrase(r) }}</div>
         @for (p of parties; track p[0]) {
           <div class="partie">
-            <div class="row">
-              <strong class="mot">{{ p[1] }}</strong>
-              @if (complexe(r[p[0]])) {
-                <span class="sub">Condition imbriquée : modifiable en mode JSON.</span>
-              } @else {
-                @if (liste(r[p[0]]).length > 1) {
-                  <select [ngModel]="mode(r[p[0]])" (ngModelChange)="changerMode(ri, p[0], $event)" [disabled]="!edition()">
-                    <option value="tous">toutes ces conditions</option><option value="un_parmi">au moins une de ces conditions</option>
-                  </select>
-                }
-              }
-            </div>
-            @if (!complexe(r[p[0]])) {
-              @for (c of liste(r[p[0]]); track $index; let ci = $index) {
-                <div class="row cond">
-                  <select [ngModel]="c.question" (ngModelChange)="majCond(ri, p[0], ci, { question: $event })" [disabled]="!edition()">
-                    @for (q of questions(); track q.code) { <option [value]="q.code">{{ q.code }} · {{ court(q.texte.fr) }}</option> }
-                  </select>
-                  <select [ngModel]="c.op ?? 'eq'" (ngModelChange)="majCond(ri, p[0], ci, { op: $event })" [disabled]="!edition()">
-                    @for (o of operateursPour(c.question); track o) { <option [value]="o">{{ libellesOp[o] }}</option> }
-                  </select>
-                  @switch (c.op ?? 'eq') {
-                    @case ('repondu') {}
-                    @case ('lte') { <input type="number" class="num" [ngModel]="c.valeur" (ngModelChange)="majCond(ri, p[0], ci, { valeur: +$event }, false)" [disabled]="!edition()" /> }
-                    @case ('gte') { <input type="number" class="num" [ngModel]="c.valeur" (ngModelChange)="majCond(ri, p[0], ci, { valeur: +$event }, false)" [disabled]="!edition()" /> }
-                    @case ('in') { <ng-container *ngTemplateOutlet="multi; context: { c, ri, p: p[0], ci }" /> }
-                    @case ('not_in') { <ng-container *ngTemplateOutlet="multi; context: { c, ri, p: p[0], ci }" /> }
-                    @default {
-                      <select [ngModel]="c.valeur" (ngModelChange)="majCond(ri, p[0], ci, { valeur: $event }, false)" [disabled]="!edition()">
-                        @for (o of optionsDe(c.question); track o.valeur) { <option [value]="o.valeur">{{ o.libelle }}</option> }
-                      </select>
-                    }
-                  }
-                  @if (edition() && liste(r[p[0]]).length > 1) { <button class="ghost danger" (click)="retirerCond(ri, p[0], ci)">✕</button> }
-                </div>
-              }
-              @if (edition()) { <button class="ghost petit" (click)="ajouterCond(ri, p[0])">+ condition</button> }
-            }
+            <div class="mot">{{ p[1] }}</div>
+            <app-groupe-condition [noeud]="groupeDe(r[p[0]])" [questions]="questions()" [edition]="edition()"
+              (changement)="majPartie(ri, p[0], $event)" />
           </div>
         }
         <div class="row messages">
@@ -104,13 +67,6 @@ type Partie = 'si' | 'alors';
     } @empty { <p class="sub">Aucune règle de cohérence.</p> }
     @if (edition()) { <button (click)="ajouter()" [disabled]="questions().length === 0">+ Nouvelle règle</button> }
 
-    <ng-template #multi let-c="c" let-ri="ri" let-p="p" let-ci="ci">
-      <span class="valeurs">
-        @for (o of optionsDe(c.question); track o.valeur) {
-          <label class="chk"><input type="checkbox" [checked]="(c.valeurs ?? []).includes(o.valeur)" (change)="basculer(ri, p, ci, o.valeur)" [disabled]="!edition()" /> {{ o.libelle }}</label>
-        }
-      </span>
-    </ng-template>
   `,
   styles: `
     .intro { margin-bottom: 10px; line-height: 1.5; }
@@ -125,14 +81,9 @@ type Partie = 'si' | 'alors';
     .tete .code { width: 70px; font-weight: 600; }
     .tete .libelle { flex: 1; min-width: 180px; }
     .phrase { font-size: 13px; background: var(--surface-2); padding: 6px 8px; }
-    .partie { display: grid; gap: 6px; padding-left: 4px; }
-    .mot { min-width: 48px; }
-    .cond { padding-left: 52px; flex-wrap: wrap; }
-    .cond select { max-width: 280px; }
-    .num { width: 70px; }
-    .valeurs { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+    .partie { display: grid; grid-template-columns: 56px 1fr; gap: 8px; align-items: start; }
+    .mot { font-weight: 700; padding-top: 8px; }
     .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; white-space: nowrap; }
-    .petit { margin-left: 52px; justify-self: start; }
     .messages .field { flex: 1; }
     .messages input { width: 100%; }
     input.bm { font-style: italic; }
@@ -181,46 +132,16 @@ export class EditeurRegles {
   private question(code?: string): Question | undefined {
     return this.questions().find((q) => q.code === code);
   }
-  optionsDe(code?: string): Option[] {
-    const q = this.question(code);
-    if (!q) return [];
-    const base = q.type === 'nps' ? OPTIONS_NPS : q.type === 'oui_non' && !q.options?.length ? OPTIONS_OUI_NON : q.options ?? [];
-    return q.avec_autre ? [...base, { valeur: AUTRE, libelle: 'Autre' }] : base;
-  }
-  operateursPour(code?: string): string[] {
-    const q = this.question(code);
-    if (!q || q.type === 'texte' || q.type === 'date') return ['repondu'];
-    if (q.type === 'nps') return ['gte', 'lte', 'eq', 'ne', 'in', 'not_in', 'repondu'];
-    return ['eq', 'ne', 'in', 'not_in', 'repondu'];
-  }
-
-  // Une partie est une condition simple, ou « tous / un_parmi » de conditions simples
-  complexe(c?: Condition) {
-    return !!(c?.tous ?? c?.un_parmi)?.some((x) => x.tous || x.un_parmi);
-  }
-  liste(c?: Condition): Condition[] {
-    if (!c) return [];
-    return c.tous ?? c.un_parmi ?? [c];
-  }
-  mode(c?: Condition) {
-    return c?.un_parmi ? 'un_parmi' : 'tous';
-  }
-  private assembler(conds: Condition[], mode: string): Condition {
-    if (conds.length === 1) return conds[0];
-    return mode === 'un_parmi' ? { un_parmi: conds } : { tous: conds };
-  }
   private nouvelle(code?: string): Condition {
     const q = this.question(code) ?? this.questions()[0];
-    const op = this.operateursPour(q?.code)[0] as Condition['op'];
-    return this.valeurParDefaut({ question: q?.code, op });
+    return valeurParDefaut({ question: q?.code, op: operateursPour(q)[0] as Condition['op'] }, q);
   }
-  private valeurParDefaut(c: Condition): Condition {
-    delete c.valeur;
-    delete c.valeurs;
-    if (c.op === 'eq' || c.op === 'ne') c.valeur = this.optionsDe(c.question)[0]?.valeur;
-    if (c.op === 'in' || c.op === 'not_in') c.valeurs = [];
-    if (c.op === 'lte' || c.op === 'gte') c.valeur = 6;
-    return c;
+  /** Chaque partie s'édite comme un groupe ET / OU, avec ses sous-groupes. */
+  groupeDe(c?: Condition) {
+    return enGroupe(c);
+  }
+  majPartie(ri: number, p: Partie, g: Condition) {
+    this.modifier((r) => (r[ri][p] = simplifier(g)));
   }
 
   ajouter() {
@@ -248,51 +169,29 @@ export class EditeurRegles {
   majMessage(ri: number, langue: 'fr' | 'bm', v: string) {
     this.modifier((r) => (r[ri].message = { fr: '', ...r[ri].message, [langue]: v }));
   }
-  majCond(ri: number, p: Partie, ci: number, champs: Partial<Condition>, reinit = true) {
-    this.modifier((r) => {
-      const conds = this.liste(r[ri][p]).map((c) => ({ ...c }));
-      let c: Condition = { ...conds[ci], ...champs };
-      if (champs.question && !this.operateursPour(champs.question).includes(c.op ?? 'eq'))
-        c.op = this.operateursPour(champs.question)[0] as Condition['op'];
-      if (reinit && (champs.question || champs.op)) c = this.valeurParDefaut(c);
-      conds[ci] = c;
-      r[ri][p] = this.assembler(conds, this.mode(r[ri][p]));
-    });
-  }
-  basculer(ri: number, p: Partie, ci: number, v: string) {
-    const c = this.liste(this.regles()[ri][p])[ci];
-    const vals = (c.valeurs ?? []) as string[];
-    this.majCond(ri, p, ci, { valeurs: vals.includes(v) ? vals.filter((x) => x !== v) : [...vals, v] }, false);
-  }
-  ajouterCond(ri: number, p: Partie) {
-    this.modifier((r) => {
-      const conds = this.liste(r[ri][p]);
-      r[ri][p] = this.assembler([...conds, this.nouvelle(conds.at(-1)?.question)], this.mode(r[ri][p]));
-    });
-  }
-  retirerCond(ri: number, p: Partie, ci: number) {
-    this.modifier((r) => {
-      const conds = this.liste(r[ri][p]).filter((_, i) => i !== ci);
-      r[ri][p] = this.assembler(conds, this.mode(r[ri][p]));
-    });
-  }
-  changerMode(ri: number, p: Partie, mode: string) {
-    this.modifier((r) => (r[ri][p] = this.assembler(this.liste(r[ri][p]), mode)));
-  }
-
   /** Lecture en français de la règle, pour relire ce qu'on vient d'écrire. */
   phrase(r: Regle) {
-    const decrire = (c?: Condition): string => {
+    const decrire = (c: Condition | undefined, imbrique: boolean): string => {
       if (!c) return '…';
-      if (c.tous || c.un_parmi)
-        return (c.tous ?? c.un_parmi)!.map(decrire).join(c.tous ? ' et ' : ' ou ');
-      const lib = (v: unknown) => this.optionsDe(c.question).find((o) => o.valeur === v)?.libelle ?? String(v ?? '…');
+      if (estGroupe(c)) {
+        const enfants = (c.tous ?? c.un_parmi)!;
+        if (!enfants.length) return '…';
+        const texte = enfants.map((x) => decrire(x, enfants.length > 1)).join(c.tous ? ' et ' : ' ou ');
+        return imbrique && enfants.length > 1 ? `(${texte})` : texte;
+      }
+      const lib = (v: unknown) => `« ${optionsDe(this.question(c.question)).find((o) => o.valeur === v)?.libelle ?? String(v ?? '…')} »`;
       const op = c.op ?? 'eq';
       if (op === 'repondu') return `${c.question} a une réponse`;
-      if (op === 'in' || op === 'not_in')
-        return `${c.question} ${op === 'in' ? 'est' : "n'est pas"} ${(c.valeurs ?? []).map(lib).join(' ou ') || '…'}`;
-      return `${c.question} ${OPERATEURS[op]} « ${lib(c.valeur)} »`;
+      if (op === 'in' || op === 'not_in') {
+        const vals = (c.valeurs ?? []).map(lib);
+        const liste = vals.length ? vals.join(op === 'in' ? ' ou ' : ' ni ') : '…';
+        const t = `${c.question} ${op === 'in' ? 'est' : "n'est ni"} ${liste}`;
+        return imbrique && vals.length > 1 ? `(${t})` : t;
+      }
+      if (op === 'lte' || op === 'gte') return `${c.question} ${OPERATEURS[op]} ${c.valeur ?? '…'}`;
+      return `${c.question} ${op === 'ne' ? "n'est pas" : 'est'} ${lib(c.valeur)}`;
     };
-    return `Si ${decrire(r.si)}, alors ${decrire(r.alors)} — sinon : ${r.niveau === 'bloquante' ? '« Sondé » est refusé' : "l'agent justifie et le sondage part en relecture"}.`;
+    return `Si ${decrire(r.si, false)}, alors ${decrire(r.alors, false)} — sinon : ${r.niveau === 'bloquante' ? '« Sondé » est refusé' : "l'agent justifie et le sondage part en relecture"}.`;
   }
+
 }

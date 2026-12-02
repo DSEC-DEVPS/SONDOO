@@ -229,3 +229,57 @@ def test_correction_superviseur_sans_contradiction_bloquante(client, db):
     assert r.status_code == 400 and "Correction incohérente" in r.json()["detail"]
     assert client.put(f"/api/supervision/entrees/{e.id}/reponses/Q2", headers=sup,
                       json={"valeur": "Non", "motif": "Réécoute"}).status_code == 200
+
+
+# --- Conditions combinées (ET / OU imbriqués) ---------------------------------------------
+
+def _q1_q4():
+    echelle = lambda code, libelles: {"code": code, "type": "echelle", "texte": {"fr": code}, "obligatoire": True,  # noqa: E731
+                                      "options": [{"valeur": v, "libelle": v} for v in libelles]}
+    q1 = echelle("Q1", ["Très satisfait", "Satisfait", "NSP", "Insatisfait", "Très insatisfait"])
+    q4 = echelle("Q4", ["Très bonne", "Bonne", "NSP", "Mauvaise", "Très mauvaise"])
+    return [q1, _q("Q2"), q4]
+
+
+SATISFAIT = {"question": "Q1", "op": "in", "valeurs": ["Très satisfait", "Satisfait"]}
+MAUVAISE = {"question": "Q4", "op": "in", "valeurs": ["Mauvaise", "Très mauvaise"]}
+
+
+def test_regle_combinee_et_ou():
+    # Si (Q1 satisfait) ET (Q4 mauvaise OU Q2 = Non), alors avertissement : Q1 doit être « NSP » ou moins (jamais vrai ici)
+    si = {"tous": [SATISFAIT, {"un_parmi": [MAUVAISE, {"question": "Q2", "op": "eq", "valeur": "Non"}]}]}
+    alors = {"question": "Q1", "op": "not_in", "valeurs": ["Très satisfait", "Satisfait"]}
+    d = _def(_regle("R1", "avertissement", si, alors), questions=_q1_q4())
+    assert valider_definition(d) == []
+    ok = {"Q1": {"valeur": "Satisfait"}, "Q2": {"valeur": "Oui"}, "Q4": {"valeur": "Bonne"}}
+    assert violations(d, ok) == []
+    assert [v["code"] for v in violations(d, {**ok, "Q4": {"valeur": "Très mauvaise"}})] == ["R1"]
+    assert [v["code"] for v in violations(d, {**ok, "Q2": {"valeur": "Non"}})] == ["R1"]
+    assert violations(d, {**ok, "Q1": {"valeur": "Insatisfait"}, "Q2": {"valeur": "Non"}}) == []
+    assert sorted(violations(d, {**ok, "Q2": {"valeur": "Non"}})[0]["questions"]) == ["Q1", "Q2", "Q4"]
+
+
+def test_analyse_des_regles_combinees():
+    # Bloquante : (Q1 satisfait ET Q4 mauvaise) est interdit ; une 2e règle force Q4 mauvaise quand Q1 satisfait
+    r1 = _regle("R1", "bloquante", {"tous": [SATISFAIT, MAUVAISE]}, {"question": "Q2", "op": "eq", "valeur": "Non"})
+    r2 = _regle("R2", "bloquante", SATISFAIT, {"un_parmi": [MAUVAISE, {"question": "Q2", "op": "eq", "valeur": "Oui"}]})
+    a = analyser_regles(_def(r1, r2, questions=_q1_q4()))
+    assert a["erreurs"] == []
+    # R1 et R2 ensemble : si Q1 satisfait, Q4 mauvaise impose Q2 = Non, sinon Q2 = Oui ; tout reste possible
+    assert not any("impossible" in x for x in a["avertissements"])
+    r3 = _regle("R3", "bloquante", SATISFAIT, {"tous": [MAUVAISE, {"question": "Q2", "op": "eq", "valeur": "Oui"}]})
+    a = analyser_regles(_def(r1, r3, questions=_q1_q4()))
+    # R1 et R3 se contredisent dès que le client est satisfait : la contradiction est montrée dans l'éditeur
+    assert a["avertissements"] == ["Q1 : la réponse « Très satisfait, Satisfait » est impossible à cause des règles "
+                                   "bloquantes R1, R3."]
+
+
+def test_imbrication_limitee_et_groupes_vides():
+    feuille = {"question": "Q2", "op": "eq", "valeur": "Oui"}
+    trop = {"tous": [{"un_parmi": [{"tous": [{"un_parmi": [feuille, feuille]}, feuille]}, feuille]}, feuille]}
+    d = _def(_regle("R1", "bloquante", trop, feuille), questions=_q1_q4())
+    assert any("plus de 3 niveaux" in e for e in valider_definition(d))
+    d = _def(_regle("R1", "bloquante", {"tous": [feuille, {"un_parmi": []}]}, feuille), questions=_q1_q4())
+    assert any("groupe vide" in e for e in valider_definition(d))
+    ok = {"tous": [{"un_parmi": [{"tous": [feuille, feuille]}, feuille]}, feuille]}  # 3 niveaux : accepté
+    assert valider_definition(_def(_regle("R1", "bloquante", ok, feuille), questions=_q1_q4())) == []

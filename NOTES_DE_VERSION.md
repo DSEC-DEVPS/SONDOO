@@ -5,7 +5,7 @@ Migrations : **0005 à 0008**, appliquées automatiquement au démarrage de l'AP
 Sauvegardez la base avant de mettre à jour.
 
 Vérifications faites :
-- **Tests automatiques** : 121 tests passent, contre 63 au départ.
+- **Tests automatiques** : 124 tests passent, contre 63 au départ.
 - **Migrations sur MariaDB 10.11** :
   - la base de départ est au schéma reçu (0004), avec un lancement validé par l'ancien code ;
   - les migrations ont été appliquées, annulées, puis réappliquées ;
@@ -163,6 +163,15 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
   - **une feuille par axe** : campagne, lancement, ligne, service, site, groupe, conseiller, motif, canal, agent ;
   - **COPC** du mois de fin de période, **Agents** (productivité) et **Verbatims**.
 - Le périmètre et les droits de l'utilisateur s'appliquent, comme à l'écran, et l'export est journalisé. Les exports tableau par tableau restent disponibles.
+
+---
+
+## Conditions combinées dans les règles de cohérence (demande du 29 novembre)
+
+- « Si » et « Alors » se construisent en **groupes** : chaque groupe lie ses conditions par **ET** (toutes) ou par **OU** (au moins une), et peut contenir des sous-groupes, sur 3 niveaux au plus. Exemple : *Si (Q1 est « Très satisfait » ou « Satisfait ») et (Q5 est « Insatisfaisante » ou « Très insatisfaisante » ou Q4 est « Difficile » ou « Très difficile »), alors Q2 est « Oui »*.
+- Les opérateurs s'appellent « est l'une de » et « n'est aucune de », avec les réponses en cases à cocher. La phrase de relecture place les parenthèses.
+- Le format des règles, le moteur et la vérification côté serveur ne changent pas ; les règles existantes s'ouvrent telles quelles. Le serveur refuse un groupe vide et plus de 3 niveaux d'imbrication.
+- Vérifié : 3 000 règles imbriquées tirées au hasard donnent le même résultat sur le poste agent et sur le serveur.
 
 ---
 

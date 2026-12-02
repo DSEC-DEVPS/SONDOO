@@ -212,14 +212,19 @@ def _valeurs_possibles(q: dict) -> set | None:
     return None
 
 
-def _valider_condition(cond, codes: list[str], ou: str, par_code: dict | None = None) -> list[str]:
+NIVEAUX_GROUPES = 3  # groupes ET / OU imbriqués au plus (l'éditeur ne propose pas davantage)
+
+
+def _valider_condition(cond, codes: list[str], ou: str, par_code: dict | None = None, niveau: int = 0) -> list[str]:
     if not isinstance(cond, dict) or not cond:
         return [f"{ou} est vide."]
     if "tous" in cond or "un_parmi" in cond:
         sous = cond.get("tous", cond.get("un_parmi"))
-        if not sous:
-            return [f"{ou} est vide."]
-        return [e for c in sous for e in _valider_condition(c, codes, ou, par_code)]
+        if not isinstance(sous, list) or not sous:
+            return [f"{ou} contient un groupe vide."]
+        if niveau >= NIVEAUX_GROUPES and par_code is not None:
+            return [f"{ou} imbrique plus de {NIVEAUX_GROUPES} niveaux de groupes ET / OU."]
+        return [e for c in sous for e in _valider_condition(c, codes, ou, par_code, niveau + 1)]
     if cond.get("question") not in codes:
         return [f"{ou} porte sur {cond.get('question') or '(aucune question)'}, qui n'existe pas."]
     op = cond.get("op", "eq")
