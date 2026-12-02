@@ -1,4 +1,4 @@
-"""Fichiers produits par SONDOO : exports Excel ou CSV (F-04), rapport mensuel (F-05), téléchargés depuis l'outil."""
+"""Fichiers produits par SONDOO : exports Excel ou CSV (F-04) et archives de conservation, téléchargés depuis l'outil."""
 import csv
 import io
 import os
@@ -124,28 +124,3 @@ COLONNES_INDICATEURS = [
 def tableau_indicateurs(premiere: str, cle: str, lignes: list[dict]) -> tuple[list[str], list[list]]:
     entetes = [premiere] + [libelle for _, libelle, _ in COLONNES_INDICATEURS]
     return entetes, [[l[cle]] + [(fn(l[k]) if fn else l[k]) for k, _, fn in COLONNES_INDICATEURS] for l in lignes]
-
-
-def rapport_mensuel(db: Session, mois: str, auteur: int | None = None) -> Fichier:
-    """F-05 : synthèse par campagne, suivi COPC, détail par ligne et par agent, verbatims du mois."""
-    import calendar
-
-    from . import reporting as r
-
-    annee, m = map(int, mois.split("-"))
-    f = r.Filtres(date(annee, m, 1), date(annee, m, calendar.monthrange(annee, m)[1]))
-    feuilles = {
-        "Synthèse": tableau_indicateurs("Campagne", "valeur", r.par_dimension(db, f, "campagne")),
-        "Par ligne": tableau_indicateurs("Ligne", "valeur", r.par_dimension(db, f, "ligne")),
-    }
-    copc = r.copc(db, mois)
-    feuilles["Suivi COPC"] = (["Campagne", "Ligne", "Objectif mensuel", "Sondés", "Atteinte (%)", "Projection fin de mois"],
-                              [[x["campagne"], x["ligne"], x["objectif"], x["sondes"], pourcent(x["atteinte"]), x["projection"]] for x in copc])
-    prod = r.productivite(db, f)
-    feuilles["Agents"] = (["Agent", "Tentatives", "Sondés", "Heures de présence", "Sondés par heure", "Durée moyenne (s)", "Issues signalées"],
-                          [[p["agent"], p["tentatives"], p["sondes"], p["heures_presence"], p["sondes_par_heure"], p["duree_moyenne_s"], p["signalees"]] for p in prod])
-    verb = r.verbatims(db, f, limite=5000)
-    feuilles["Verbatims"] = (["Date", "Campagne", "Ligne", "Question", "Verbatim", "CSAT", "NPS", "FCR"],
-                             [[v["date"], v["campagne"], v["ligne"], v["question"], v["texte"], v["csat"], v["nps"], v["fcr"]] for v in verb])
-    contenu, _ = classeur(feuilles)
-    return enregistrer(db, "rapport_mensuel", f"SONDOO_rapport_{mois}.xlsx", contenu, auteur, {"mois": mois})

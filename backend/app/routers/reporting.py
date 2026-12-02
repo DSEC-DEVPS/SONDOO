@@ -297,7 +297,7 @@ def traiter_client(sid: int, data: Action, db: Session = Depends(get_db), u: Uti
     return {"ok": True}
 
 
-# --- Rapports mensuels (F-05) et fichiers -----------------------------------------------
+# --- Fichiers (archives de conservation) -----------------------------------------------------
 
 
 def _f(x: Fichier) -> dict:
@@ -305,26 +305,12 @@ def _f(x: Fichier) -> dict:
             "disponible": bool(x.chemin), "details": x.details}
 
 
-@router.get("/rapports")
-def rapports(db: Session = Depends(get_db), _=Depends(permission("reporting.rapports"))):
-    return [_f(x) for x in db.scalars(select(Fichier).where(Fichier.type == "rapport_mensuel").order_by(Fichier.id.desc()))]
-
-
-class Mois(BaseModel):
-    mois: str
-
-
-@router.post("/rapports")
-def generer_rapport(data: Mois, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("reporting.rapports_generer"))):
-    return _f(fichiers.rapport_mensuel(db, _mois(data.mois), u.id))
-
-
 @router.get("/fichiers/{fid}")
 def telecharger(fid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(lecteurs)):
     x = db.get(Fichier, fid)
     if x is None:
         raise HTTPException(404, "Fichier introuvable.")
-    requise = {"archive": "conservation.exporter", "rapport_mensuel": "reporting.rapports"}.get(x.type)
+    requise = {"archive": "conservation.exporter"}.get(x.type)
     if requise is None or not a_droit(db, u, requise):
         raise HTTPException(403, "Accès refusé.")
     if not x.chemin or not Path(x.chemin).exists():

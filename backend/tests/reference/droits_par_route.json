@@ -242,12 +242,6 @@
   "responsable",
   "superviseur"
  ],
- "GET /api/reporting/rapports": [
-  "admin",
-  "gestionnaire",
-  "lecteur",
-  "responsable"
- ],
  "GET /api/reporting/serie": [
   "admin",
   "agent",
@@ -482,11 +476,6 @@
   "responsable"
  ],
  "POST /api/reporting/clients/{sid}/traiter": [
-  "admin",
-  "gestionnaire",
-  "responsable"
- ],
- "POST /api/reporting/rapports": [
   "admin",
   "gestionnaire",
   "responsable"

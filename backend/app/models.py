@@ -669,11 +669,11 @@ class SuiviClient(Base):
 
 
 class Fichier(Base):
-    """Fichier produit par SONDOO et téléchargeable depuis l'outil : export de conservation ou rapport mensuel."""
+    """Fichier produit par SONDOO et téléchargeable depuis l'outil : export de conservation."""
 
     __tablename__ = "fichier"
     id: Mapped[int] = mapped_column(primary_key=True)
-    type: Mapped[str] = mapped_column(String(20), index=True)  # archive | rapport_mensuel | export
+    type: Mapped[str] = mapped_column(String(20), index=True)  # archive | export
     nom: Mapped[str] = mapped_column(String(255))
     chemin: Mapped[str] = mapped_column(String(500))
     taille: Mapped[int] = mapped_column(Integer, default=0)

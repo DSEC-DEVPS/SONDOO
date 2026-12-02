@@ -1,7 +1,7 @@
 # SONDOO – Notes de version : évolutions de novembre 2026
 
 Livraison unique regroupant sept chantiers, faite sur le code reçu (`SONDOO.zip`).
-Migrations : **0005 à 0009**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
+Migrations : **0005 à 0010**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
 Sauvegardez la base avant de mettre à jour.
 
 Vérifications faites :
@@ -224,6 +224,15 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 **Détail d'un lancement, entrées par statut**
 - Pagination par 10 pour chaque statut ; la limite cachée de 1 000 entrées disparaît.
 - La ligne de l'entrée ouverte dans la fiche reste surlignée (barre orange), y compris après une modification ou un rafraîchissement.
+
+---
+
+## Exports du Reporting simplifiés (demande du 2 décembre, suite)
+
+- **Rapports mensuels retirés** : ils reprenaient une partie de « Tout exporter », calculée pour toute l'entreprise sans tenir compte du périmètre ni du droit sur les numéros. L'onglet, la production automatique du 1er du mois et les droits « Voir / Produire un rapport mensuel » disparaissent ; la **migration 0010** efface les rapports déjà produits et ces deux droits de la matrice.
+- **Raccourci « Mois »** dans les filtres : il règle la période du 1er au dernier jour du mois. « Tout le tableau de bord » donne alors l'équivalent complet de l'ancien rapport, dans le périmètre de chacun.
+- **Boutons d'export** regroupés en haut à droite de la page, sous « Exporter en Excel, selon les filtres » : « Tout le tableau de bord » et « Sondages complets » (avec l'option « contrôles terminés seulement » juste dessous). Les filtres ne portent plus que les filtres.
+- **Libérer l'outil** : en mode « Exporter puis libérer », l'écran Conservation rappelle que seuls les indicateurs mensuels resteront calculables, et recommande de faire « Tout le tableau de bord » sur chaque mois concerné avant de supprimer.
 
 ---
 

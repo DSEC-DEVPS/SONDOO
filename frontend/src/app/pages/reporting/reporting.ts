@@ -7,7 +7,7 @@ import { Auth, messageErreur } from '../../core/auth';
 import { Courbe, Point } from '../../shared/courbe';
 import { nettoyer, telecharger } from '../../shared/telechargement';
 
-type Onglet = 'tableau' | 'axes' | 'copc' | 'verbatims' | 'agents' | 'clients' | 'rapports';
+type Onglet = 'tableau' | 'axes' | 'copc' | 'verbatims' | 'agents' | 'clients';
 
 interface Indicateur { cle: string; libelle: string; type: 'pct' | 'nombre' | 'nps'; sens: 1 | -1; aide: string }
 
@@ -45,10 +45,26 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
     <div class="page">
       <div class="page-head"><div><h1>Reporting</h1>
         <p class="sub">Calculé directement à partir des appels et des réponses.
-          @if (auth.est('agent')) { Vos chiffres uniquement. } @if (auth.est('superviseur')) { Chiffres de votre équipe. }</p></div></div>
+          @if (auth.est('agent')) { Vos chiffres uniquement. } @if (auth.est('superviseur')) { Chiffres de votre équipe. }</p></div>
+        <div class="exports">
+          <span class="titre">Exporter en Excel, selon les filtres</span>
+          <div class="boutons">
+            <button (click)="exporter('tout')"
+              title="Un classeur : filtres, synthèse avec comparaison, jour par jour, mois par mois, chaque axe, COPC, agents et verbatims.">Tout le tableau de bord</button>
+            @if (auth.peut('reporting.sondages_complets')) {
+              <div class="sondages">
+                <button (click)="exporter('sondages_complets', { controles_termines: controlesTermines })"
+                  title="Une ligne par client sondé, une feuille par questionnaire : réponses, commentaires, corrections et contrôles.">Sondages complets</button>
+                <label class="chk" title="Sans les sondages dont une relecture, une anomalie ou un contre-appel est encore en cours"><input type="checkbox" [(ngModel)]="controlesTermines" /> contrôles terminés seulement</label>
+              </div>
+            }
+          </div>
+        </div>
+      </div>
 
       <div class="card filtres">
         <div class="row">
+          <label class="field" title="Règle la période du 1er au dernier jour du mois">Mois <input type="month" [ngModel]="moisPeriode()" (ngModelChange)="choisirMois($event)" /></label>
           <label class="field">Du <input type="date" [(ngModel)]="f.debut" (change)="chargerAxes()" /></label>
           <label class="field">au <input type="date" [(ngModel)]="f.fin" (change)="chargerAxes()" /></label>
           <label class="field">Campagne <select [(ngModel)]="f.campagne_id" (ngModelChange)="chargerAxes()"><option [ngValue]="null">Toutes</option>
@@ -65,16 +81,6 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
           }
           <button class="primary" style="align-self:flex-end" (click)="appliquer()">Appliquer</button>
           @if (nbFiltres()) { <button class="ghost" style="align-self:flex-end" (click)="effacer()">Effacer les filtres</button> }
-          <span class="spacer"></span>
-          <button style="align-self:flex-end" (click)="exporter('tout')"
-            title="Excel : filtres, synthèse avec comparaison, jour par jour, mois par mois, chaque axe, COPC, agents et verbatims, selon les filtres ci-contre.">Tout exporter</button>
-          @if (auth.peut('reporting.sondages_complets')) {
-            <span class="export-sondages">
-              <button (click)="exporter('sondages_complets', { controles_termines: controlesTermines })"
-                title="Excel : une ligne par client sondé, une feuille par questionnaire, avec réponses, commentaires, corrections et contrôles. Suit les filtres ci-contre.">Exporter les sondages complets</button>
-              <label class="chk" title="Sans les sondages dont une relecture, une anomalie ou un contre-appel est encore en cours"><input type="checkbox" [(ngModel)]="controlesTermines" /> contrôles terminés seulement</label>
-            </span>
-          }
         </div>
       </div>
 
@@ -218,20 +224,6 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
           </div>
         }
 
-        @case ('rapports') {
-          <div class="card">
-            <div class="row"><h2 style="margin:0">Rapports mensuels</h2><span class="spacer"></span>
-              @if (auth.peut('reporting.rapports_generer')) { <input type="month" [(ngModel)]="moisRapport" /><button (click)="genererRapport()">Produire maintenant</button> }</div>
-            <p class="sub">Produits automatiquement le 1er de chaque mois pour le mois écoulé : synthèse, suivi COPC, lignes, agents, verbatims.</p>
-            <table>
-              <tr><th>Mois</th><th>Fichier</th><th>Produit le</th><th></th></tr>
-              @for (r of rapports(); track r.id) {
-                <tr><td>{{ r.details?.mois }}</td><td>{{ r.nom }}</td><td>{{ r.cree_le | date: 'dd/MM/yyyy HH:mm' }}</td>
-                  <td><button (click)="fichier(r.id)">Télécharger</button></td></tr>
-              } @empty { <tr><td colspan="4" class="empty">Aucun rapport.</td></tr> }
-            </table>
-          </div>
-        }
       }
     </div>
   `,
@@ -241,8 +233,11 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
     .bascule-pas button + button { border-left: none; }
     .bascule-pas button.actif { background: #000; color: #fff; border-color: #000; }
     .legende { margin: 6px 0 0; font-size: 12px; }
-    .export-sondages { display: inline-grid; gap: 2px; align-self: flex-end; }
-    .export-sondages .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; white-space: nowrap; }
+    .exports { display: grid; gap: 6px; justify-items: end; }
+    .exports .titre { font-size: 12px; color: var(--muted); }
+    .exports .boutons { display: flex; gap: 8px; align-items: flex-start; }
+    .exports .sondages { display: grid; gap: 4px; justify-items: start; }
+    .exports .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; white-space: nowrap; }
     .filtres .row { align-items: flex-end; }
     .filtres select { max-width: 170px; }
     .kpis { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
@@ -280,14 +275,12 @@ export class Reporting {
   verbatims = signal<any[]>([]);
   productivite = signal<any[]>([]);
   clients = signal<any[]>([]);
-  rapports = signal<any[]>([]);
   courbeSur = signal('csat');
   erreur = signal('');
   message = signal('');
   f: any = { debut: iso(new Date(Date.now() - 29 * 86400000)), fin: iso(new Date()), campagne_id: null, lancement_id: null, agent_id: null };
   dim = 'campagne';
   moisCopc = iso(new Date()).slice(0, 7);
-  moisRapport = iso(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1)).slice(0, 7);
   recherche = '';
   note: string | null = null;
   statutClients = 'ouvert';
@@ -296,7 +289,6 @@ export class Reporting {
     const o: [Onglet, string][] = [['tableau', 'Tableau de bord'], ['axes', 'Par axe'], ['copc', 'Suivi COPC'], ['verbatims', 'Verbatims']];
     if (!this.auth.est('agent')) o.push(['agents', 'Agents']);
     if (this.auth.peut('reporting.clients')) o.push(['clients', 'Clients très insatisfaits']);
-    if (this.auth.peut('reporting.rapports')) o.push(['rapports', 'Rapports mensuels']);
     return o;
   });
   indicateurCourbe = computed(() => INDICATEURS.find((i) => i.cle === this.courbeSur())!);
@@ -424,7 +416,6 @@ export class Reporting {
       case 'verbatims': return this.chargerVerbatims();
       case 'agents': this.productivite.set((await this.lire<any[]>('/api/reporting/productivite')) ?? []); break;
       case 'clients': return this.chargerClients();
-      case 'rapports': this.rapports.set((await firstValueFrom(this.http.get<any[]>('/api/reporting/rapports')))); break;
     }
   }
   async chargerDimension() {
@@ -448,21 +439,18 @@ export class Reporting {
       this.erreur.set('Export impossible : ' + messageErreur(e));
     }
   }
-  async fichier(id: number) {
-    try {
-      await telecharger(this.http, `/api/reporting/fichiers/${id}`);
-    } catch (e) {
-      this.erreur.set(messageErreur(e));
-    }
+  /** Mois choisi si la période couvre exactement un mois civil, sinon vide. */
+  moisPeriode() {
+    const [a, m] = (this.f.debut ?? '').split('-').map(Number);
+    if (!a || !m || !this.f.debut.endsWith('-01')) return '';
+    return this.f.fin === iso(new Date(a, m, 0)) ? this.f.debut.slice(0, 7) : '';
   }
-  async genererRapport() {
-    try {
-      await firstValueFrom(this.http.post('/api/reporting/rapports', { mois: this.moisRapport }));
-      this.message.set(`Rapport de ${this.moisRapport} produit.`);
-      this.chargerOnglet();
-    } catch (e) {
-      this.erreur.set(messageErreur(e));
-    }
+  choisirMois(valeur: string) {
+    if (!valeur) return;
+    const [a, m] = valeur.split('-').map(Number);
+    this.f.debut = `${valeur}-01`;
+    this.f.fin = iso(new Date(a, m, 0));
+    this.chargerAxes();
   }
   async traiterClient(c: any) {
     const action = prompt('Action menée auprès du client (transmis au service, rappel, geste commercial…) :');

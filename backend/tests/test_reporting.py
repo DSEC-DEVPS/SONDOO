@@ -115,10 +115,10 @@ def test_droits_et_verbatims(client, db):
     assert wb.active["A1"].value == "Ligne" and wb.active["A2"].value == "BACK OFFICE_CM"
     r = client.get("/api/reporting/export", headers=lec, params={"vue": "verbatims", "format": "csv"})
     assert r.content.decode("utf-8-sig").startswith("Date;Campagne") and "76 12" not in r.content.decode("utf-8-sig")
-    # Rapport mensuel
-    f = client.post("/api/reporting/rapports", headers=g, json={"mois": f"{date.today():%Y-%m}"}).json()
-    r = client.get(f"/api/reporting/fichiers/{f['id']}", headers=lec)
-    assert r.status_code == 200 and "Suivi COPC" in load_workbook(io.BytesIO(r.content)).sheetnames
+    # Plus de rapport mensuel : « Tout exporter » sur le mois le remplace, dans le périmètre de chacun
+    assert client.post("/api/reporting/rapports", headers=g, json={"mois": f"{date.today():%Y-%m}"}).status_code in (404, 405)
+    r = client.get("/api/reporting/export", headers=lec, params={"vue": "tout"})
+    assert r.status_code == 200 and any(n.startswith("COPC") for n in load_workbook(io.BytesIO(r.content)).sheetnames)
 
 
 def test_conservation(client, db):

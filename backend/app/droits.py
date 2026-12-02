@@ -76,8 +76,6 @@ PERMISSIONS: list[tuple[str, str, tuple[str, ...]]] = [
     # En clair pour tous par défaut (écrans et exports) ; la matrice permet encore de masquer pour un profil ou un compte
     ("reporting.voir_numeros", "Voir les numéros des clients en clair", FAMILLES),
     ("reporting.clients", "Suivre les clients très insatisfaits", (G, R)),
-    ("reporting.rapports", "Voir les rapports mensuels", (G, R, L)),
-    ("reporting.rapports_generer", "Produire un rapport mensuel", (G, R)),
 
     ("conservation.exporter", "Exporter les données (archive)", (R,)),
     ("conservation.liberer", "Exporter puis supprimer les données (libérer l'outil)", (R,)),
