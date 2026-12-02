@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..engine.numeros import formater_paires
 from ..engine.questionnaire import AUTRE, questions as questions_de
+from .audit import parametre
 from ..libelles import ISSUES, RAISONS_CONTROLE, statut_controle
 from .reporting import anonymiser
 from ..models import (
@@ -31,8 +32,27 @@ CONTEXTE = ["Entrée", "Campagne", "Lancement", "Date du lancement", "Ligne de q
 COL_NUMERO = CONTEXTE.index("Numéro")
 DEROULE = ["Sondé le", "Agent sondeur", "Appels passés", "Premier appel", "Durée de l'appel sondé (min)",
            "Historique des appels", "Région", "Langue", "Version du questionnaire"]
-CONTROLES = ["Justifications de cohérence", "Relecture", "Raison de la relecture", "Relu par", "Relu le",
-             "Commentaire de relecture", "Contre-appel", "Contre-appel par", "Commentaire du contre-appel"]
+CONTROLES = ["État des contrôles", "Justifications de cohérence", "Relecture", "Raison de la relecture", "Relu par",
+             "Relu le", "Commentaire de relecture", "Suite de l'anomalie", "Contre-appel", "Contre-appel : essais",
+             "Contre-appel demandé pour une anomalie", "Contre-appel par", "Commentaire du contre-appel"]
+
+EN_COURS = {"relecture": ("a_controler", "a_verifier"), "contre_appel": ("a_controler",)}
+RESULTATS = {"conforme": "conforme", "corrige": "corrigé", "anomalie_close": "anomalie close",
+             "confirme": "confirmé par le client", "non_confirme": "non confirmé par le client",
+             "injoignable": "client injoignable au contre-appel"}
+
+
+def etat_controles(rel: Controle | None, ca: Controle | None) -> str:
+    """Résumé lisible : aucun contrôle, contrôle en cours, ou terminé avec ses résultats."""
+    if rel is None and ca is None:
+        return "Aucun contrôle"
+    if any(c is not None and c.statut in EN_COURS[c.type] for c in (rel, ca)):
+        return "Contrôle en cours"
+    return "Terminé : " + ", ".join(RESULTATS.get(c.statut, c.statut) for c in (ca, rel) if c is not None)
+
+
+def en_cours(rel: Controle | None, ca: Controle | None) -> bool:
+    return etat_controles(rel, ca) == "Contrôle en cours"
 
 
 def _lots(ids: list[int], taille: int = 1000):
@@ -71,9 +91,13 @@ def _nom_feuille(nom: str, pris: set[str]) -> str:
     return base
 
 
-def construire(db: Session, entrees: list[Entree], voir_numeros: bool) -> dict[str, tuple[list[str], list[list]]]:
-    """Feuilles du classeur ; seules les entrées sondées sont gardées."""
+def construire(db: Session, entrees: list[Entree], voir_numeros: bool, seulement_termines: bool = False,
+               bilan: dict | None = None) -> dict[str, tuple[list[str], list[list]]]:
+    """Feuilles du classeur ; seules les entrées sondées sont gardées. seulement_termines : sans les sondages dont
+    un contrôle est en cours. bilan (facultatif) reçoit les comptes : sondés, exportés, contrôles en cours."""
     entrees = sorted((e for e in entrees if e.statut == "sondee"), key=lambda e: (e.final_le or datetime.min, e.id))
+    bilan = bilan if bilan is not None else {}
+    bilan.update(sondes=len(entrees), exportes=0, en_cours=0)
     if not entrees:
         return {"Sondages complets": (CONTEXTE + DEROULE + CONTROLES, [])}
     ids = [e.id for e in entrees]
@@ -91,7 +115,14 @@ def construire(db: Session, entrees: list[Entree], voir_numeros: bool) -> dict[s
             justifs[j.entree_id].append(j)
         for c in db.scalars(select(Controle).where(Controle.entree_id.in_(lot))):
             controles[c.entree_id][c.type] = c
+    bilan["en_cours"] = sum(en_cours(controles[e.id].get("relecture"), controles[e.id].get("contre_appel")) for e in entrees)
+    if seulement_termines:
+        entrees = [e for e in entrees if not en_cours(controles[e.id].get("relecture"), controles[e.id].get("contre_appel"))]
+    bilan["exportes"] = len(entrees)
+    if not entrees:
+        return {"Sondages complets": (CONTEXTE + DEROULE + CONTROLES, [])}
     noms = dict(db.execute(select(Utilisateur.id, Utilisateur.nom)).all())
+    essais_max = int((parametre(db, "controle") or {}).get("contre_appel_essais", 2))
     lancements = {l.id: l for l in db.scalars(select(Lancement).where(Lancement.id.in_({e.lancement_id for e in entrees})))}
     campagnes = {c.id: c for c in db.scalars(select(Campagne))}
     versions = {v.id: v for v in db.scalars(select(QuestionnaireVersion).where(
@@ -187,13 +218,17 @@ def construire(db: Session, entrees: list[Entree], voir_numeros: bool) -> dict[s
             rel = controles[e.id].get("relecture")
             ca = controles[e.id].get("contre_appel")
             ligne += [
+                etat_controles(rel, ca),
                 " | ".join(f"{j.regle} ({', '.join(j.questions or [])}) : {j.justification}" for j in justifs[e.id]) or None,
                 statut_controle("relecture", rel.statut) if rel else None,
                 RAISONS_CONTROLE.get(rel.raison, rel.raison) if rel else None,
                 noms.get(rel.controle_par) if rel and rel.controle_par else None,
                 rel.controle_le if rel else None,
                 rel.commentaire if rel else None,
+                rel.suivi if rel else None,
                 statut_controle("contre_appel", ca.statut) if ca else None,
+                f"{ca.essais or 0}/{essais_max}" if ca else None,
+                "Oui" if ca and ca.relecture_id else None,
                 noms.get(ca.controle_par) if ca and ca.controle_par else None,
                 ca.commentaire if ca else None,
             ]

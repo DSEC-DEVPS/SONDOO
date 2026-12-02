@@ -593,6 +593,11 @@ class Controle(Base):
     # Contre-appel : a_controler (À rappeler), confirme, non_confirme, injoignable. Libellés : app/libelles.py
     statut: Mapped[str] = mapped_column(String(20), default="a_controler", index=True)
     commentaire: Mapped[str | None] = mapped_column(String(500))
+    # Contre-appel : essais faits (sans réponse, ou client qui demande qu'on le rappelle) et heure demandée
+    essais: Mapped[int] = mapped_column(Integer, default=0)
+    rappel_a: Mapped[datetime | None] = mapped_column(DateTime)
+    # Contre-appel demandé depuis une anomalie : la relecture qu'il vient trancher
+    relecture_id: Mapped[int | None] = mapped_column(ForeignKey("controle.id"))
     # Suite donnée à une anomalie : motif de la correction, ou commentaire de clôture
     suivi: Mapped[str | None] = mapped_column(String(500))
     suivi_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
@@ -638,6 +643,8 @@ class IndicateurMensuel(Base):
     tentatives: Mapped[int] = mapped_column(Integer, default=0)
     csat_favorables: Mapped[int] = mapped_column(Integer, default=0)
     csat_reponses: Mapped[int] = mapped_column(Integer, default=0)
+    # Ajouté en décembre 2026 : vide pour les mois agrégés avant, tant qu'ils n'ont pas été recalculés
+    dsat_defavorables: Mapped[int | None] = mapped_column(Integer)
     nps_promoteurs: Mapped[int] = mapped_column(Integer, default=0)
     nps_detracteurs: Mapped[int] = mapped_column(Integer, default=0)
     nps_reponses: Mapped[int] = mapped_column(Integer, default=0)

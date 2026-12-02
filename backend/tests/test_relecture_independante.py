@@ -53,14 +53,14 @@ def test_export_numeros_dans_les_textes_suivent_le_droit(client, db):
     file_appel.enregistrer_issue(db, e, a1, "sonde", now=datetime.now())
     lect = connecter(client, "lecteur")
     r = client.get("/api/reporting/export", headers=lect, params={"vue": "sondages_complets", "lancement_id": lid})
-    lignes = list(load_workbook(io.BytesIO(r.content)).worksheets[0].iter_rows(values_only=True))
+    lignes = list(load_workbook(io.BytesIO(r.content)).worksheets[1].iter_rows(values_only=True))
     assert "07 12 34 56 78" in " ".join(str(v) for v in lignes[1] if v)  # en clair par défaut
     adm = connecter(client, "admin", "Admin123!")
     client.put("/api/droits/profils/lecteur/permissions/reporting.voir_numeros", headers=adm, json={"accorde": False})
     lect = connecter(client, "lecteur")
     r = client.get("/api/reporting/export", headers=lect, params={"vue": "sondages_complets", "lancement_id": lid})
     assert r.status_code == 200, r.text
-    lignes = list(load_workbook(io.BytesIO(r.content)).worksheets[0].iter_rows(values_only=True))
+    lignes = list(load_workbook(io.BytesIO(r.content)).worksheets[1].iter_rows(values_only=True))
     texte = " ".join(str(v) for v in lignes[1] if v)
     assert "07 12 34 56 78" not in texte and "56 78" not in texte and "•• •• •• ••" in texte
 

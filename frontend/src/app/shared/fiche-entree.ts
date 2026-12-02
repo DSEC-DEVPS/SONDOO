@@ -15,7 +15,7 @@ export const STATUTS_RELECTURE: Record<string, string> = {
   a_controler: 'Non relu', conforme: 'Conforme', a_verifier: 'Anomalie à traiter', corrige: 'Corrigé', anomalie_close: 'Anomalie close',
 };
 export const STATUTS_CONTRE_APPEL: Record<string, string> = {
-  a_controler: 'À rappeler', confirme: 'Confirmé', non_confirme: 'Non confirmé', injoignable: 'Client injoignable',
+  a_controler: 'À contre-appeler', confirme: 'Confirmé', non_confirme: 'Non confirmé', injoignable: 'Client injoignable',
 };
 export const CLASSES_STATUT: Record<string, string> = {
   a_controler: 'warn', a_verifier: 'danger', conforme: 'ok', corrige: 'ok', anomalie_close: '', confirme: 'ok',
@@ -25,12 +25,11 @@ export const CLASSES_STATUT: Record<string, string> = {
 const ACTIONS_CONTROLE: Record<string, Record<string, [string, string, boolean][]>> = {
   relecture: {
     a_controler: [['conforme', 'Conforme', false], ['a_verifier', 'Anomalie à traiter', true]],
-    conforme: [['a_verifier', 'Finalement, anomalie à traiter', true]],
     a_verifier: [['anomalie_close', "Clore l'anomalie sans correction", true]],
   },
   contre_appel: {
-    a_controler: [['confirme', 'Confirmé par le client', false], ['non_confirme', 'Non confirmé', true], ['injoignable', 'Client injoignable', false]],
-    injoignable: [['confirme', 'Confirmé par le client', false], ['non_confirme', 'Non confirmé', true]],
+    a_controler: [['confirme', 'Confirmé par le client', false], ['non_confirme', 'Non confirmé', true],
+      ['rappeler', 'À rappeler (pas de réponse ou plus tard)', false]],
   },
 };
 
@@ -148,12 +147,26 @@ const ACTIONS_CONTROLE: Record<string, Record<string, [string, string, boolean][
                     @if (c.controle_par) { — {{ c.controle_par }}, {{ c.controle_le | date: 'dd/MM HH:mm' }} }</div>
                 }
                 @if (c.suivi) { <div class="sub">Suite : {{ c.suivi }} — {{ c.suivi_par }}, {{ c.suivi_le | date: 'dd/MM HH:mm' }}</div> }
+                @if (c.type === 'contre_appel' && (c.essais || c.statut === 'a_controler')) {
+                  <div class="sub">Essai {{ c.essais }} sur {{ f.contre_appel_essais_max }}@if (c.rappel_a) { · rappel demandé le {{ c.rappel_a | date: 'dd/MM à HH:mm' }} }
+                    @if (c.relecture_id) { · demandé pour trancher l'anomalie }</div>
+                }
+                @if (c.type === 'relecture' && c.statut === 'a_verifier') {
+                  @if (contreAppelDe(f); as ca) {
+                    @if (ca.statut === 'a_controler') { <div class="aide">Contre-appel en cours pour cette anomalie : son résultat la tranchera (confirmé : anomalie close ; non confirmé : à corriger ou clore).</div> }
+                  } @else if (auth.peut('supervision.controler')) {
+                    <button class="ghost" style="justify-self:start" (click)="demanderContreAppel(c)" title="Appeler le client pour trancher l'anomalie">Demander un contre-appel</button>
+                  }
+                }
                 @if (c.type === 'relecture' && c.statut === 'a_verifier' && peutCorriger()) {
                   <div class="aide">Pour traiter l'anomalie : corrigez la réponse concernée ci-dessus (motif obligatoire), ou closez-la sans correction.</div>
                 }
                 @if (auth.peut('supervision.noter') && actionsControle(c).length) {
                   <div class="row" style="margin-top:6px">
-                    <input [placeholder]="c.statut === 'a_verifier' ? 'Pourquoi clore sans correction (obligatoire)' : 'Commentaire'" [(ngModel)]="commentaires[c.id]" style="flex:1" />
+                    <input [placeholder]="c.statut === 'a_verifier' ? 'Pourquoi clore sans correction (obligatoire)' : c.type === 'contre_appel' ? 'Ce que le client a dit' : 'Commentaire'" [(ngModel)]="commentaires[c.id]" style="flex:1" />
+                    @if (c.type === 'contre_appel') {
+                      <input type="datetime-local" [(ngModel)]="rappels[c.id]" title="Heure de rappel demandée par le client (facultatif)" />
+                    }
                     @for (a of actionsControle(c); track a[0]) {
                       <button [class.danger]="a[0] === 'a_verifier' || a[0] === 'non_confirme'" [disabled]="a[2] && !(commentaires[c.id] || '').trim()"
                         [title]="a[2] ? 'Commentaire obligatoire' : ''" (click)="noter(c, a[0])">{{ a[1] }}</button>
@@ -320,11 +333,30 @@ export class FicheEntree {
       this.ok(`${q.code} corrigée. La valeur saisie par l'agent reste visible.`);
     } catch (e) { this.erreur.set(messageErreur(e)); }
   }
+  rappels: Record<number, string> = {};
+  contreAppelDe(f: any) {
+    return (f.controles ?? []).find((x: any) => x.type === 'contre_appel') ?? null;
+  }
   async noter(c: any, statut: string) {
     try {
-      await firstValueFrom(this.http.post(`/api/supervision/controles/${c.id}`, { statut, commentaire: this.commentaires[c.id] || null }));
+      const r: any = await firstValueFrom(this.http.post(`/api/supervision/controles/${c.id}`, {
+        statut, commentaire: this.commentaires[c.id] || null, rappel_a: statut === 'rappeler' ? this.rappels[c.id] || null : null }));
       this.commentaires[c.id] = '';
-      this.ok('Contrôle enregistré.');
+      this.rappels[c.id] = '';
+      const effets: Record<string, string> = {
+        anomalie_close: ' Anomalie liée close : confirmé par le client.',
+        anomalie_ouverte: ' La relecture passe en anomalie à traiter.',
+      };
+      const message = statut === 'rappeler'
+        ? (r.statut === 'injoignable' ? `Dernier essai (${r.essais}/${r.essais_max}) : client injoignable.` : `Essai ${r.essais}/${r.essais_max} noté, à rappeler.`)
+        : 'Contrôle enregistré.' + (r.effets ?? []).map((x: string) => effets[x] ?? '').join('');
+      this.ok(message);
+    } catch (e) { this.erreur.set(messageErreur(e)); }
+  }
+  async demanderContreAppel(c: any) {
+    try {
+      await firstValueFrom(this.http.post(`/api/supervision/controles/${c.id}/contre-appel`, {}));
+      this.ok('Contre-appel demandé : il apparaît dans l\'onglet Contrôles, « À contre-appeler ».');
     } catch (e) { this.erreur.set(messageErreur(e)); }
   }
   async relire() {

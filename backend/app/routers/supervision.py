@@ -175,6 +175,45 @@ def lancements_ouverts(db: Session = Depends(get_db), u: Utilisateur = Depends(s
             for l in db.scalars(stmt)]
 
 
+@router.get("/lancements")
+def lancements_suivis(db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+    """Lancements à proposer dans les filtres de contrôle : en cours, et clôturés tant que leurs entrées ne sont pas
+    purgées (les contrôles, signalements et contre-appels se poursuivent après la clôture)."""
+    visibles = perimetre.lancements_visibles(db, u)
+    avec_entrees = select(Entree.id).where(Entree.lancement_id == Lancement.id).exists()
+    stmt = (select(Lancement).where(Lancement.statut.in_(("valide", "cloture")), avec_entrees)
+            .order_by(Lancement.statut.desc(), Lancement.id.desc()))
+    if visibles is not None:
+        stmt = stmt.where(Lancement.id.in_(visibles or {-1}))
+    res = []
+    for l in db.scalars(stmt):
+        libelle = f"#{l.id} {l.campagne.nom} du {l.date_reference:%d/%m}"
+        if l.statut == "cloture" and l.cloture_le:
+            libelle += f" · clôturé le {l.cloture_le:%d/%m}"
+        res.append({"id": l.id, "campagne": l.campagne.nom, "date_reference": l.date_reference, "statut": l.statut,
+                    "cloture_le": l.cloture_le, "libelle": libelle, "traite": perimetre.execute_lancement(db, u, l)})
+    return res
+
+
+@router.get("/lancements/{lid}/resume")
+def resume_controles(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+    """Compteurs de contrôle d'un lancement, en cours ou clôturé (encart de la page du lancement)."""
+    l = db.get(Lancement, lid)
+    if l is None:
+        raise HTTPException(404, "Lancement introuvable.")
+    perimetre.verifier_lancement(db, u, l, execution=True)
+    controles = {"relecture": {k: 0 for k in STATUTS_RELECTURE}, "contre_appel": {k: 0 for k in STATUTS_CONTRE_APPEL}}
+    for type_, statut, n in db.execute(select(Controle.type, Controle.statut, func.count()).join(
+            Entree, Entree.id == Controle.entree_id).where(Entree.lancement_id == lid).group_by(Controle.type, Controle.statut)):
+        controles.setdefault(type_, {})[statut] = n
+    signalements = db.scalar(select(func.count()).select_from(Signalement).join(Entree, Entree.id == Signalement.entree_id)
+                             .where(Entree.lancement_id == lid, Signalement.statut == "ouvert"))
+    alertes = db.scalar(select(func.count()).select_from(Tentative).join(Entree, Entree.id == Tentative.entree_id)
+                        .where(Entree.lancement_id == lid, Tentative.signalee.is_(True), Tentative.vue_le.is_(None)))
+    return {"lancement_id": lid, "statut": l.statut, "controles": controles, "signalements_ouverts": signalements,
+            "alertes_a_voir": alertes, "libelles": {"relecture": STATUTS_RELECTURE, "contre_appel": STATUTS_CONTRE_APPEL}}
+
+
 # --- Alertes (10.3) ------------------------------------------------------------------
 
 
@@ -198,12 +237,19 @@ def recalculer(db: Session = Depends(get_db), u: Utilisateur = Depends(supervise
 
 
 # Ce qu'un contrôleur peut noter, selon l'état du contrôle (la correction d'une réponse passe par /reponses)
+# Circuit à sens unique : un contrôle terminé ne se rouvre pas à la main.
+# Relecture : Non relu → Conforme | Anomalie à traiter → (correction : Corrigé) | Anomalie close.
+# Contre-appel : À contre-appeler → Confirmé | Non confirmé | « rappeler » (un essai de plus ; au dernier : Client injoignable).
 TRANSITIONS = {
-    "relecture": {"a_controler": ("conforme", "a_verifier"), "conforme": ("a_verifier",), "a_verifier": ("anomalie_close",)},
-    "contre_appel": {"a_controler": ("confirme", "non_confirme", "injoignable"), "injoignable": ("confirme", "non_confirme")},
+    "relecture": {"a_controler": ("conforme", "a_verifier"), "a_verifier": ("anomalie_close",)},
+    "contre_appel": {"a_controler": ("confirme", "non_confirme", "rappeler")},
 }
 COMMENTAIRE_OBLIGATOIRE = {"a_verifier": "Décrivez l'anomalie à traiter.", "non_confirme": "Notez ce que le client a dit.",
                            "anomalie_close": "Expliquez pourquoi l'anomalie est close sans correction."}
+
+
+def essais_max(db: Session) -> int:
+    return int((parametre(db, "controle") or {}).get("contre_appel_essais", 2))
 
 
 def _equipe_ids(db: Session, u: Utilisateur) -> set[int] | None:
@@ -245,6 +291,7 @@ def controles(type: str = "tous", statut: str = "a_traiter", agent_id: int | Non
     lignes = db.execute(stmt).all()
     noms = dict(db.execute(select(Utilisateur.id, Utilisateur.nom)).all())
     voir = a_droit(db, u, "reporting.voir_numeros")
+    maxi = essais_max(db)
     dernieres = {}
     ids = [e.id for _, e in lignes]
     if ids:
@@ -259,6 +306,7 @@ def controles(type: str = "tous", statut: str = "a_traiter", agent_id: int | Non
                     "agent_id": c.agent_id, "raison": c.raison, "raison_libelle": RAISONS_CONTROLE.get(c.raison, c.raison),
                     "statut": c.statut, "statut_libelle": statut_controle(c.type, c.statut), "commentaire": c.commentaire,
                     "suivi": c.suivi, "controle_par": noms.get(c.controle_par), "controle_le": c.controle_le,
+                    "essais": c.essais or 0, "essais_max": maxi, "rappel_a": c.rappel_a, "relecture_id": c.relecture_id,
                     "cree_le": c.cree_le, "issue": t.issue if t else None,
                     "duree_s": (t.fin - t.debut).total_seconds() if t and t.fin else None, "statut_entree": e.statut,
                     "numero": (formater_paires(e.numero) if voir else f"{e.numero[:2]} •• •• {e.numero[-2:]}")
@@ -282,6 +330,13 @@ def compteurs_controles(agent_id: int | None = None, raison: str | None = None, 
 class ResultatControle(BaseModel):
     statut: str
     commentaire: str | None = None
+    rappel_a: datetime | None = None  # contre-appel : heure demandée par le client
+
+
+def _relecture_de(db: Session, c: Controle) -> Controle | None:
+    if c.relecture_id:
+        return db.get(Controle, c.relecture_id)
+    return db.scalar(select(Controle).where(Controle.entree_id == c.entree_id, Controle.type == "relecture"))
 
 
 @router.post("/controles/{cid}")
@@ -297,20 +352,79 @@ def noter_controle(cid: int, data: ResultatControle, db: Session = Depends(get_d
     if data.statut not in tous:
         raise HTTPException(400, "Résultat inconnu.")
     if data.statut not in TRANSITIONS[c.type].get(c.statut, ()):
-        raise HTTPException(409, f"Ce contrôle est « {statut_controle(c.type, c.statut)} » : il ne peut pas passer à "
-                                 f"« {statut_controle(c.type, data.statut)} ».")
+        cible = "rappeler plus tard" if data.statut == "rappeler" else statut_controle(c.type, data.statut)
+        raise HTTPException(409, f"Ce contrôle est « {statut_controle(c.type, c.statut)} » : il est terminé, il ne peut "
+                                 f"plus passer à « {cible} »." if c.statut not in TRANSITIONS[c.type] else
+                                 f"Ce contrôle est « {statut_controle(c.type, c.statut)} » : il ne peut pas passer à « {cible} ».")
     commentaire = (data.commentaire or "").strip() or None
     if data.statut in COMMENTAIRE_OBLIGATOIRE and not commentaire:
         raise HTTPException(400, COMMENTAIRE_OBLIGATOIRE[data.statut])
+    maintenant_ = datetime.now()
     avant = c.statut
+    effets = []
     if data.statut == "anomalie_close":  # l'anomalie décrite reste, la clôture s'ajoute
-        c.statut, c.suivi, c.suivi_par, c.suivi_le = data.statut, commentaire, u.id, datetime.now()
+        c.statut, c.suivi, c.suivi_par, c.suivi_le = data.statut, commentaire, u.id, maintenant_
+    elif data.statut == "rappeler":
+        # Le client demande qu'on le rappelle, ou ne répond pas : un essai de plus ; au dernier, « Client injoignable »
+        c.essais = (c.essais or 0) + 1
+        c.rappel_a = data.rappel_a
+        if commentaire:
+            c.commentaire = commentaire
+        if c.essais >= essais_max(db):
+            c.statut, c.controle_par, c.controle_le, c.rappel_a = "injoignable", u.id, maintenant_, None
     else:
-        c.statut, c.commentaire, c.controle_par, c.controle_le = data.statut, commentaire, u.id, datetime.now()
+        c.statut, c.commentaire, c.controle_par, c.controle_le = data.statut, commentaire, u.id, maintenant_
+        c.rappel_a = None
+        if c.type == "contre_appel":
+            r = _relecture_de(db, c)
+            if data.statut == "confirme" and r is not None and r.statut == "a_verifier" and c.relecture_id == r.id:
+                # Le client confirme : l'anomalie que ce contre-appel devait trancher est close
+                r.statut, r.suivi, r.suivi_par, r.suivi_le = ("anomalie_close", "Confirmé par le client au contre-appel"
+                                                              + (f" : {commentaire}" if commentaire else ""), u.id, maintenant_)
+                effets.append("anomalie_close")
+            elif data.statut == "non_confirme":
+                # Le client ne confirme pas : la relecture passe en anomalie à traiter (corriger ou clore)
+                texte = f"Non confirmé par le client au contre-appel : {commentaire}"[:500]
+                if r is None:
+                    r = Controle(entree_id=c.entree_id, agent_id=c.agent_id, type="relecture", raison="contre_appel")
+                    db.add(r)
+                elif r.statut == "a_verifier":
+                    texte = f"{r.commentaire} — {texte}"[:500] if r.commentaire else texte
+                else:
+                    journaliser(db, u.id, "controle.relecture", f"entree:{c.entree_id}", avant={"statut": r.statut},
+                                apres={"statut": "a_verifier"}, commentaire="Rouverte : client non confirmé au contre-appel")
+                r.statut, r.commentaire, r.controle_par, r.controle_le = "a_verifier", texte, u.id, maintenant_
+                r.suivi = r.suivi_par = r.suivi_le = None
+                effets.append("anomalie_ouverte")
     journaliser(db, u.id, f"controle.{c.type}", f"entree:{c.entree_id}", avant={"statut": avant},
-                apres={"statut": c.statut}, commentaire=commentaire)
+                apres={"statut": c.statut, "essais": c.essais if c.type == "contre_appel" else None}, commentaire=commentaire)
     db.commit()
-    return {"ok": True, "statut": c.statut, "statut_libelle": statut_controle(c.type, c.statut)}
+    return {"ok": True, "statut": c.statut, "statut_libelle": statut_controle(c.type, c.statut), "essais": c.essais,
+            "essais_max": essais_max(db), "effets": effets}
+
+
+@router.post("/controles/{cid}/contre-appel")
+def demander_contre_appel(cid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(permission("supervision.controler"))):
+    """Une anomalie à trancher avec le client : contre-appel rattaché à la relecture."""
+    r = db.get(Controle, cid)
+    if r is None or r.type != "relecture":
+        raise HTTPException(404, "Relecture introuvable.")
+    equipe = _equipe_ids(db, u)
+    if equipe is not None and r.agent_id not in equipe:
+        raise HTTPException(403, "Cette entrée a été traitée par un agent d'une autre équipe.")
+    if r.statut != "a_verifier":
+        raise HTTPException(409, "Un contre-appel se demande depuis une anomalie à traiter.")
+    ca = db.scalar(select(Controle).where(Controle.entree_id == r.entree_id, Controle.type == "contre_appel"))
+    if ca is not None and ca.statut != "a_controler":
+        raise HTTPException(409, f"Ce client a déjà été contre-appelé : « {statut_controle('contre_appel', ca.statut)} »"
+                                 + (f" ({ca.commentaire})" if ca.commentaire else "") + ". Tranchez l'anomalie avec ce résultat.")
+    if ca is None:
+        ca = Controle(entree_id=r.entree_id, agent_id=r.agent_id, type="contre_appel", raison="anomalie")
+        db.add(ca)
+    ca.relecture_id = r.id
+    journaliser(db, u.id, "controle.contre_appel_demande", f"entree:{r.entree_id}")
+    db.commit()
+    return {"ok": True, "id": ca.id}
 
 
 class DemandeContreAppels(BaseModel):
@@ -420,10 +534,13 @@ def _signalement(s: Signalement, e: Entree, nom: str | None, noms: dict) -> dict
 
 
 @router.get("/signalements")
-def signalements(statut: str = "ouvert", db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+def signalements(statut: str = "ouvert", lancement_id: int | None = None, db: Session = Depends(get_db),
+                 u: Utilisateur = Depends(superviseur)):
     """Entrées signalées par les agents eux-mêmes (distinctes des alertes automatiques sur les tentatives)."""
     stmt = (select(Signalement, Entree, Utilisateur.nom).join(Entree, Entree.id == Signalement.entree_id)
             .join(Utilisateur, Utilisateur.id == Signalement.agent_id).order_by(Signalement.id.desc()).limit(300))
+    if lancement_id:
+        stmt = stmt.where(Entree.lancement_id == lancement_id)
     if statut != "tous":
         stmt = stmt.where(Signalement.statut == statut)
     equipe = _equipe_ids(db, u)
@@ -469,10 +586,13 @@ def traiter(sid: int, data: Traitement, db: Session = Depends(get_db), u: Utilis
 
 
 @router.get("/tentatives-signalees")
-def tentatives_signalees(vues: str = "non", db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+def tentatives_signalees(vues: str = "non", lancement_id: int | None = None, db: Session = Depends(get_db),
+                         u: Utilisateur = Depends(superviseur)):
     """Tentatives repérées automatiquement par SONDOO ; la supervision les marque comme vues."""
     stmt = (select(Tentative, Entree).join(Entree, Entree.id == Tentative.entree_id)
             .where(Tentative.signalee.is_(True)).order_by(Tentative.id.desc()).limit(500))
+    if lancement_id:
+        stmt = stmt.where(Entree.lancement_id == lancement_id)
     if vues == "non":
         stmt = stmt.where(Tentative.vue_le.is_(None))
     elif vues == "oui":

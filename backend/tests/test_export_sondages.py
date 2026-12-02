@@ -21,7 +21,7 @@ def _classeur(r):
 
 
 def _feuille(wb):
-    ws = wb.worksheets[0]
+    ws = wb.worksheets[1]  # la première feuille décrit l'export
     lignes = list(ws.iter_rows(values_only=True))
     return lignes[0], [dict(zip(lignes[0], l)) for l in lignes[1:]]
 
@@ -57,7 +57,7 @@ def test_export_complet(client, db):
     lid, e2, e4 = _deux_sondes(client, db)
     g = connecter(client, "gestionnaire")
     wb = _classeur(client.get(f"{URL}&lancement_id={lid}", headers=g))
-    assert len(wb.worksheets) == 1 and wb.worksheets[0].title == "À froid · Backoffice"
+    assert [w.title for w in wb.worksheets] == ["Export", "À froid · Backoffice"]
     entetes, lignes = _feuille(wb)
     assert [l["Entrée"] for l in lignes] == [e2.id, e4.id]  # sondés seulement
     for h in ("Campagne", "Ligne de quota", "Numéro", "Agent sondeur", "Historique des appels",
@@ -103,3 +103,33 @@ def test_numeros_masques_perimetre_et_droits(client, db):
     from app.models import JournalAudit
     assert db.scalar(select(JournalAudit).where(JournalAudit.action == "export.sondages_complets"))
     assert db.scalar(select(Controle).where(Controle.entree_id == e2.id))
+
+
+def test_etat_des_controles_et_option_termines(client, db):
+    lid, e2, e4 = _deux_sondes(client, db)
+    g = connecter(client, "gestionnaire")
+    wb = _classeur(client.get(f"{URL}&lancement_id={lid}", headers=g))
+    info = dict(wb.worksheets[0].iter_rows(min_row=2, values_only=True))
+    assert info["Sondages du périmètre"] == 2 and info["Dont contrôles encore en cours"] == 1 and "Attention" in info
+    assert info["Exporté le"] and info["Exporté par"]
+    _, lignes = _feuille(wb)
+    etats = {l["Entrée"]: l["État des contrôles"] for l in lignes}
+    assert etats == {e2.id: "Contrôle en cours", e4.id: "Terminé : corrigé"}
+    # Seulement les contrôles terminés : la photo définitive
+    wb = _classeur(client.get(f"{URL}&lancement_id={lid}&controles_termines=true", headers=g))
+    info = dict(wb.worksheets[0].iter_rows(min_row=2, values_only=True))
+    assert info["Sondages exportés"] == 1 and "Attention" not in info
+    _, lignes = _feuille(wb)
+    assert [l["Entrée"] for l in lignes] == [e4.id]
+    # Contre-appel : essais et lien avec l'anomalie apparaissent
+    sup = connecter(client, "superviseur")
+    rel = db.scalar(select(Controle).where(Controle.entree_id == e2.id, Controle.type == "relecture"))
+    client.post(f"/api/supervision/controles/{rel.id}", headers=sup, json={"statut": "a_verifier", "commentaire": "Doute"})
+    client.post(f"/api/supervision/controles/{rel.id}/contre-appel", headers=sup)
+    ca = db.scalar(select(Controle).where(Controle.entree_id == e2.id, Controle.type == "contre_appel"))
+    client.post(f"/api/supervision/controles/{ca.id}", headers=sup, json={"statut": "rappeler"})
+    client.post(f"/api/supervision/controles/{ca.id}", headers=sup, json={"statut": "rappeler"})
+    _, lignes = _feuille(_classeur(client.get(f"{URL}&lancement_id={lid}", headers=g)))
+    l2 = next(l for l in lignes if l["Entrée"] == e2.id)
+    assert l2["Contre-appel"] == "Client injoignable" and l2["Contre-appel : essais"] == "2/2"
+    assert l2["Contre-appel demandé pour une anomalie"] == "Oui" and l2["État des contrôles"] == "Contrôle en cours"

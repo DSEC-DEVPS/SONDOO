@@ -12,11 +12,12 @@ STATUTS_RELECTURE = {
 }
 # Contre-appel de contrôle
 STATUTS_CONTRE_APPEL = {
-    "a_controler": "À rappeler", "confirme": "Confirmé", "non_confirme": "Non confirmé", "injoignable": "Client injoignable",
+    "a_controler": "À contre-appeler", "confirme": "Confirmé", "non_confirme": "Non confirmé", "injoignable": "Client injoignable",
 }
 RAISONS_CONTROLE = {
     "echantillon": "Tirage aléatoire", "questionnaire_court": "Questionnaire anormalement court",
     "demande": "Demande du superviseur", "incoherence": "Incohérence justifiée par l'agent",
+    "anomalie": "Demandé pour trancher une anomalie", "contre_appel": "Non confirmé au contre-appel",
 }
 
 

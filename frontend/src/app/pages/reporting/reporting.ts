@@ -13,6 +13,7 @@ interface Indicateur { cle: string; libelle: string; type: 'pct' | 'nombre' | 'n
 
 const INDICATEURS: Indicateur[] = [
   { cle: 'csat', libelle: 'CSAT', type: 'pct', sens: 1, aide: 'Part des notes 4 et 5' },
+  { cle: 'dsat', libelle: 'DSAT', type: 'pct', sens: -1, aide: 'Part des notes 1 et 2 : insatisfaits' },
   { cle: 'nps', libelle: 'NPS', type: 'nps', sens: 1, aide: '% de 9-10 moins % de 0-6' },
   { cle: 'fcr', libelle: 'FCR', type: 'pct', sens: 1, aide: 'Résolu au premier contact' },
   { cle: 'joignabilite', libelle: 'Joignabilité', type: 'pct', sens: 1, aide: 'Avec contact ÷ terminées' },
@@ -23,6 +24,13 @@ const INDICATEURS: Indicateur[] = [
   { cle: 'delai_median_jours', libelle: 'Délai ticket → sondage', type: 'nombre', sens: -1, aide: 'Médiane, en jours' },
   { cle: 'sondees', libelle: 'Sondés', type: 'nombre', sens: 1, aide: 'Entrées sondées' },
 ];
+/** Base de chaque indicateur : ce que comptent les barres grises de la courbe. */
+const VOLUMES: Record<string, [string, string]> = {
+  csat: ['csat_reponses', 'réponses'], dsat: ['csat_reponses', 'réponses'], nps: ['nps_reponses', 'réponses'],
+  fcr: ['fcr_reponses', 'réponses'], joignabilite: ['finales', 'entrées terminées'], reussite: ['finales', 'entrées terminées'],
+  completion: ['contact', 'contacts'], taux_refus: ['contact', 'contacts'], tentatives_par_sonde: ['sondees', 'sondés'],
+  delai_median_jours: ['sondees', 'sondés'], sondees: ['sondees', 'sondés'],
+};
 const AXES: [string, string][] = [['campagne', 'Campagne'], ['lancement', 'Lancement'], ['ligne', 'Ligne'], ['service', 'Service'],
   ['site', 'Site'], ['groupe', 'Groupe de traitement'], ['conseiller', 'Conseiller du ticket'], ['motif', 'Motif'], ['canal', 'Canal'], ['agent', 'Agent sondeur']];
 const FILTRES_TEXTE: [string, string][] = [['ligne', 'Ligne'], ['service', 'Service'], ['site', 'Site'], ['groupe', 'Groupe'],
@@ -61,8 +69,11 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
           <button style="align-self:flex-end" (click)="exporter('tout')"
             title="Excel : filtres, synthèse avec comparaison, jour par jour, mois par mois, chaque axe, COPC, agents et verbatims, selon les filtres ci-contre.">Tout exporter</button>
           @if (auth.peut('reporting.sondages_complets')) {
-            <button style="align-self:flex-end" (click)="exporter('sondages_complets')"
-              title="Excel : une ligne par client sondé, une feuille par questionnaire, avec réponses, commentaires, corrections et contrôles. Suit les filtres ci-contre.">Exporter les sondages complets</button>
+            <span class="export-sondages">
+              <button (click)="exporter('sondages_complets', { controles_termines: controlesTermines })"
+                title="Excel : une ligne par client sondé, une feuille par questionnaire, avec réponses, commentaires, corrections et contrôles. Suit les filtres ci-contre.">Exporter les sondages complets</button>
+              <label class="chk" title="Sans les sondages dont une relecture, une anomalie ou un contre-appel est encore en cours"><input type="checkbox" [(ngModel)]="controlesTermines" /> contrôles terminés seulement</label>
+            </span>
           }
         </div>
       </div>
@@ -88,10 +99,19 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
               }
             </div>
             <div class="card">
-              <div class="row"><h2 style="margin:0">{{ indicateurCourbe().libelle }}, jour par jour</h2><span class="spacer"></span>
+              <div class="row"><h2 style="margin:0">{{ indicateurCourbe().libelle }}, {{ libellesPas[pasCourbe()] }}</h2><span class="spacer"></span>
                 <span class="sub">Cliquez sur un indicateur pour changer de courbe</span>
-                <button (click)="exporter('serie', { pas: 'jour' })">Excel</button></div>
-              @if (points().length) { <app-courbe [points]="points()" [pourcentage]="indicateurCourbe().type === 'pct'" [titre]="indicateurCourbe().libelle" /> }
+                <div class="bascule-pas" role="group">
+                  @for (p of ['jour', 'semaine', 'mois']; track p) {
+                    <button [class.actif]="pasCourbe() === p" [disabled]="p === 'mois' && nbFiltresHorsCampagne()"
+                      [title]="p === 'mois' && nbFiltresHorsCampagne() ? 'Le mois par mois ne se filtre que par campagne' : ''"
+                      (click)="choisirPas($any(p))">{{ p === 'jour' ? 'Jour' : p === 'semaine' ? 'Semaine' : 'Mois' }}</button>
+                  }
+                </div>
+                <button (click)="exporter('serie', { pas: pasCourbe() })">Excel</button></div>
+              <app-courbe [points]="points()" [pourcentage]="indicateurCourbe().type === 'pct'" [titre]="indicateurCourbe().libelle"
+                [messageVide]="'Aucune valeur de ' + indicateurCourbe().libelle + ' du ' + dateCourte(f.debut) + ' au ' + dateCourte(f.fin) + '.'" />
+              @if (courbeRemplie()) { <p class="sub legende">Barres grises : nombre de {{ uniteVolume() }} derrière chaque point. Les périodes sans valeur sont sautées.</p> }
             </div>
             <div class="card">
               <div class="row"><h2 style="margin:0">Mois par mois</h2><span class="spacer"></span>
@@ -209,6 +229,13 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
     </div>
   `,
   styles: `
+    .bascule-pas { display: inline-flex; }
+    .bascule-pas button { padding: 4px 12px; font-size: 12px; font-weight: 400; border: 1px solid var(--border-fort); background: var(--surface); }
+    .bascule-pas button + button { border-left: none; }
+    .bascule-pas button.actif { background: #000; color: #fff; border-color: #000; }
+    .legende { margin: 6px 0 0; font-size: 12px; }
+    .export-sondages { display: inline-grid; gap: 2px; align-self: flex-end; }
+    .export-sondages .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; white-space: nowrap; }
     .filtres .row { align-items: flex-end; }
     .filtres select { max-width: 170px; }
     .kpis { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
@@ -262,11 +289,40 @@ export class Reporting {
     return o;
   });
   indicateurCourbe = computed(() => INDICATEURS.find((i) => i.cle === this.courbeSur())!);
+  /** Pas de la courbe : jour sur une courte période, semaine au-delà de 45 jours ; l'utilisateur peut changer. */
+  pasCourbe = signal<'jour' | 'semaine' | 'mois'>('jour');
+  private pasChoisi = false;
+  libellesPas = { jour: 'jour par jour', semaine: 'semaine par semaine', mois: 'mois par mois (12 derniers mois)' };
+  serieCourbe = computed(() => (this.pasCourbe() === 'mois' ? this.mois() : this.serie()));
+  uniteVolume = computed(() => VOLUMES[this.courbeSur()]?.[1] ?? 'sondés');
   points = computed<Point[]>(() => {
     const i = this.indicateurCourbe();
-    return this.serie().map((j) => ({ x: j.jour.slice(8, 10) + '/' + j.jour.slice(5, 7), y: j[i.cle] ?? null,
-      etiquette: `${i.libelle} : ${this.valeur(i, j[i.cle])} · ${j.finales} terminées` }));
+    const [champ, unite] = VOLUMES[i.cle] ?? ['sondees', 'sondés'];
+    return this.serieCourbe().map((j) => {
+      const n = j[champ] ?? 0;
+      const titre = this.pasCourbe() === 'mois' ? this.nomMois(j.mois)
+        : this.pasCourbe() === 'semaine' ? `Semaine du ${this.dateCourte(j.debut)} au ${this.dateCourte(j.fin)}` : this.dateLongue(j.jour);
+      const x = this.pasCourbe() === 'mois' ? this.nomMois(j.mois, true) : this.dateCourte(j.debut ?? j.jour);
+      return { x, y: j[i.cle] ?? null, n, titre,
+        etiquette: j[i.cle] === null || j[i.cle] === undefined ? `Pas de ${i.libelle} (${n} ${unite})` : `${i.libelle} : ${this.valeur(i, j[i.cle])} · ${n} ${unite}` };
+    });
   });
+  courbeRemplie = computed(() => this.points().some((p) => p.y !== null));
+  async choisirPas(p: 'jour' | 'semaine' | 'mois') {
+    this.pasChoisi = true;
+    this.pasCourbe.set(p);
+    if (p !== 'mois') this.serie.set((await this.lire<any[]>('/api/reporting/serie', { pas: p })) ?? []);
+  }
+  dateCourte(iso: string) {
+    return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
+  }
+  dateLongue(iso: string) {
+    return new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+  nomMois(m: string, court = false) {
+    const d = new Date(m + '-15T12:00:00');
+    return d.toLocaleDateString('fr-FR', court ? { month: 'short', year: '2-digit' } : { month: 'long', year: 'numeric' });
+  }
 
   constructor() {
     this.chargerAxes();
@@ -341,7 +397,13 @@ export class Reporting {
     switch (this.onglet()) {
       case 'tableau': {
         this.synthese.set(await this.lire('/api/reporting/synthese'));
-        this.serie.set((await this.lire<any[]>('/api/reporting/serie', { pas: 'jour' })) ?? []);
+        if (!this.pasChoisi || (this.pasCourbe() === 'mois' && this.nbFiltresHorsCampagne())) {
+          const jours = (new Date(this.f.fin).getTime() - new Date(this.f.debut).getTime()) / 86400000;
+          this.pasCourbe.set(jours > 45 ? 'semaine' : 'jour');
+        }
+        if (this.pasCourbe() !== 'mois') {
+          this.serie.set((await this.lire<any[]>('/api/reporting/serie', { pas: this.pasCourbe() })) ?? []);
+        }
         this.mois.set(this.nbFiltresHorsCampagne() ? [] : (await this.lire<any[]>('/api/reporting/serie', {
           pas: 'mois', debut: `${Number(this.f.fin.slice(0, 4)) - 1}${this.f.fin.slice(4, 8)}01`, fin: this.f.fin })) ?? []);
         break;
@@ -367,6 +429,7 @@ export class Reporting {
     this.clients.set(await firstValueFrom(this.http.get<any[]>('/api/reporting/clients', { params: { statut: this.statutClients } })));
   }
 
+  controlesTermines = false;
   async exporter(vue: string, extra: Record<string, any> = {}, format = 'xlsx') {
     try {
       await telecharger(this.http, '/api/reporting/export', this.params({ vue, format, ...extra }));

@@ -52,7 +52,7 @@ Adminer s'arrête seul avec `docker compose stop adminer`.
 docker compose up -d --build
 ```
 
-Au démarrage, l'API applique les migrations (`alembic upgrade head`, jusqu'à la 0008) puis complète les données de référence (`python -m app.seed`) sans toucher à ce qui existe :
+Au démarrage, l'API applique les migrations (`alembic upgrade head`, jusqu'à la 0009) puis complète les données de référence (`python -m app.seed`) sans toucher à ce qui existe :
 les cinq campagnes deviennent des modèles système, les profils de droits reproduisent exactement les droits des six rôles, un site « Siège » (vision globale, exécutant par défaut) reçoit tout ce qui existait, et les règles de cohérence d'exemple sont proposées dans des **brouillons** de questionnaire, jamais publiées d'office. Sauvegardez la base avant la mise à jour.
 
 ### Campagne d'exemple « Max It »
@@ -101,7 +101,7 @@ Déclare une source « Souscriptions Max It », un modèle et une campagne d'exe
   - **vue lancement** comparant joignabilité et refus à la moyenne des 30 derniers jours ;
   - pause et priorité d'un lancement.
 - **Reporting (lot 5, module F)** :
-  - indicateurs de la section 11.1 (joignabilité, complétion, réussite, refus, tentatives par sondé, délai ticket → sondage, CSAT, NPS, FCR), calculés à partir des réponses rattachées à un indicateur ;
+  - indicateurs de la section 11.1 (joignabilité, complétion, réussite, refus, tentatives par sondé, délai ticket → sondage, CSAT, DSAT, NPS, FCR), calculés à partir des réponses rattachées à un indicateur ;
   - filtres sur tous les axes de la section 11.2 ;
   - comparaison avec la période précédente, évolution jour par jour (courbe) et mois par mois ;
   - suivi COPC avec projection de fin de mois, productivité des agents, verbatims avec recherche ;
@@ -128,10 +128,10 @@ Déclare une source « Souscriptions Max It », un modèle et une campagne d'exe
   - l'éditeur **détecte les contradictions** entre règles ; une contradiction qui rend le questionnaire impossible à terminer bloque la publication. Droit dédié : `questionnaires.regles_coherence` ;
   - un **commentaire facultatif** est proposé sur chaque question, sauf le texte libre ;
   - une **réponse peut appeler un commentaire** (facultatif, demandé ou obligatoire), avec une invite en français et en bambara.
-- **Export « Sondages complets »** : une ligne par client sondé, une feuille par questionnaire : contexte du ticket, déroulé des appels, réponses en libellés avec précision et commentaires, corrections (valeur de l'agent et motif), justifications de cohérence, relecture et contre-appel. Depuis la page d'un lancement ou depuis Reporting (filtres appliqués) ; numéros en clair, comme à l'écran ; export journalisé.
+- **Export « Sondages complets »** : une ligne par client sondé, une feuille par questionnaire : contexte du ticket, déroulé des appels, réponses en libellés avec précision et commentaires, corrections (valeur de l'agent et motif), justifications de cohérence, relecture et contre-appel, avec l'état des contrôles et l'option « contrôles terminés seulement ». Depuis la page d'un lancement ou depuis Reporting (filtres appliqués) ; numéros en clair, comme à l'écran ; export journalisé.
 - **Tout le tableau de bord en un export** : le bouton « Tout exporter » du Reporting télécharge un classeur qui suit les filtres : filtres appliqués, synthèse avec comparaison, jour par jour, mois par mois, une feuille par axe, COPC, agents et verbatims.
 - **Filtres du reporting en cascade** : chaque liste ne propose que les valeurs qui existent avec les autres filtres choisis (par exemple les conseillers des tickets du lancement choisi), avec le nombre d'entrées ; les agents proposés sont ceux qui ont traité ces entrées.
-- **Supervision clarifiée** : un onglet **Contrôles** réunit relectures et contre-appels, avec compteurs et filtres, dans un vocabulaire unique (Non relu, Conforme, Anomalie à traiter, Corrigé, Anomalie close ; À rappeler, Confirmé, Non confirmé, Client injoignable). Une anomalie se corrige ou se clôt avec un commentaire. Les **signalements des agents** se traitent depuis la fiche avec un formulaire (suite donnée et ce qui a été fait) ; les **alertes automatiques sur les appels** ont leur propre onglet, avec « marquer comme vue ».
+- **Supervision clarifiée** : un onglet **Contrôles** réunit relectures et contre-appels, avec compteurs et filtres, dans un vocabulaire unique (Non relu, Conforme, Anomalie à traiter, Corrigé, Anomalie close ; À contre-appeler, Confirmé, Non confirmé, Client injoignable). Une anomalie se corrige, se clôt avec un commentaire, ou se tranche par un contre-appel. Le contre-appel a trois issues (Confirmé, Non confirmé, À rappeler) ; au-delà du nombre d'essais paramétré (2 par défaut), le client est « injoignable ». Les lancements clôturés restent suivis en Supervision jusqu'à la purge. Les **signalements des agents** se traitent depuis la fiche avec un formulaire (suite donnée et ce qui a été fait) ; les **alertes automatiques sur les appels** ont leur propre onglet, avec « marquer comme vue ».
 - **Sécurité** : JWT de 15 minutes et cookie de rafraîchissement HttpOnly de 8 heures avec rotation, verrouillage après 5 échecs, déconnexion après 30 minutes d'inactivité, contrôle des droits côté serveur, journal d'audit. Les numéros sont en clair pour tous les profils, à l'écran comme dans les exports ; l'administrateur peut encore les masquer pour un profil ou un compte en retirant « Voir les numéros des clients en clair » dans la matrice des droits.
 
 ## Tests
@@ -142,7 +142,7 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # sous L
 .venv/Scripts/python -m pytest
 ```
 
-Les 124 tests reprennent les exemples chiffrés et les critères de recette du cahier des charges : normalisation, exclusion à 44 et 46 jours, grilles chaud (700) et SVI (planchers, 13 manquants redistribués), logique conditionnelle et conditions relevées dans les questionnaires du métier, « Autre » à préciser, versions et droits de publication, duplication, bases SVI, parcours complets du froid, du chaud, du SVI, de Dimelo et de l'OE, alertes, relectures, corrections, contre-appels, signalements et portefeuilles, CSAT et FCR identiques au calcul à la main, droits du lecteur, exports, conservation avec suppression contrôlée, 3 tentatives puis « Injoignable », sécurité.
+Les 129 tests reprennent les exemples chiffrés et les critères de recette du cahier des charges : normalisation, exclusion à 44 et 46 jours, grilles chaud (700) et SVI (planchers, 13 manquants redistribués), logique conditionnelle et conditions relevées dans les questionnaires du métier, « Autre » à préciser, versions et droits de publication, duplication, bases SVI, parcours complets du froid, du chaud, du SVI, de Dimelo et de l'OE, alertes, relectures, corrections, contre-appels, signalements et portefeuilles, CSAT et FCR identiques au calcul à la main, droits du lecteur, exports, conservation avec suppression contrôlée, 3 tentatives puis « Injoignable », sécurité.
 S'y ajoutent, pour les évolutions : la comparaison de chaque campagne historique avec une copie figée de l'ancien moteur (`tests/reference/ancien_moteur.py`), l'équivalence des droits route par route avec l'ancien contrôle par rôle (`tests/reference/droits_par_route.json`), les sites de bout en bout, les règles de cohérence (poste, serveur, contradictions), l'export « Sondages complets », les filtres en cascade et le cycle des anomalies.
 
 Mesures faites sur la pile Docker de développement :

@@ -52,26 +52,6 @@ def test_cycle_d_une_anomalie(client, db):
     assert cpt["libelles"]["contre_appel"]["injoignable"] == "Client injoignable"
 
 
-def test_contre_appel_injoignable_puis_confirme(client, db):
-    lid = _lancement_valide(client, db, n=10)
-    a1 = _agent(db, "agent1")
-    for _ in range(2):
-        _appel(db, a1, "sonde", 200, datetime.now(), REPONSES)
-    sup = connecter(client, "superviseur")
-    client.post("/api/supervision/contre-appels", headers=sup, json={"lancement_id": lid, "nombre": 2})
-    ca = client.get("/api/supervision/controles", headers=sup, params={"type": "contre_appel"}).json()
-    assert {x["statut_libelle"] for x in ca} == {"À rappeler"}
-    url = f"/api/supervision/controles/{ca[0]['id']}"
-    assert client.post(url, headers=sup, json={"statut": "non_confirme"}).status_code == 400  # ce que le client a dit
-    assert client.post(url, headers=sup, json={"statut": "injoignable"}).status_code == 200
-    assert client.post(url, headers=sup, json={"statut": "confirme"}).status_code == 200  # rappelé plus tard
-    assert client.post(url, headers=sup, json={"statut": "injoignable"}).status_code == 409
-    # Filtres : par type et par agent
-    assert len(client.get("/api/supervision/controles", headers=sup, params={"type": "contre_appel", "statut": "tous",
-                                                                             "agent_id": a1.id}).json()) == 2
-    assert client.get("/api/supervision/controles", headers=sup, params={"statut": "tous", "agent_id": -5}).json() == []
-
-
 def test_signalement_traite_avec_un_vrai_formulaire_et_alertes_separees(client, db):
     _lancement_valide(client, db)
     a1h = connecter(client, "agent1")

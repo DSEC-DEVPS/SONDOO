@@ -28,7 +28,8 @@ PARAMETRES_DEFAUT: dict = {
         "heure_donnees_manquantes": 9,
     },
     # Contrôle des réponses saisies (10.4)
-    "controle": {"taux_relecture": 0.05},
+    # Contre-appel : essais (sans réponse ou « rappeler plus tard ») avant « Client injoignable »
+    "controle": {"taux_relecture": 0.05, "contre_appel_essais": 2},
     # Suivi de la majoration (5.11) : ligne signalée au-delà de 10 points d'écart
     "majoration": {"ecart_signale": 0.10, "jours_observation": 30},
     # Paramètres techniques (17) : chemin vu par le serveur ; vide = valeur de l'installation
@@ -39,7 +40,7 @@ PARAMETRES_DEFAUT: dict = {
 
 # Valeurs exprimées en part (0 à 1), affichées en pourcentage à l'écran
 PARTS = {"projection_min", "ecart_joignabilite", "ecart_non_joints_agent", "taux_relecture", "ecart_signale"}
-BORNES = {"heure_donnees_manquantes": (0, 23), "longueur": (6, 12), "intervalle_min": (1, 1440),
+BORNES = {"contre_appel_essais": (1, 5), "heure_donnees_manquantes": (0, 23), "longueur": (6, 12), "intervalle_min": (1, 1440),
           "echecs_avant_verrouillage": (1, 20), "inactivite_minutes": (5, 480), "exports_jours": (1, 365),
           "rafraichissement_s": (10, 600), "jours_observation": (7, 365)}
 

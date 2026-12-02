@@ -66,8 +66,8 @@ def serie(pas: str = "jour", f: r.Filtres = Depends(filtres), db: Session = Depe
             raise HTTPException(400, "La série mensuelle ne se filtre que par campagne (elle repose sur les agrégats mensuels).")
         return r.serie_mois(db, f"{f.debut:%Y-%m}", f"{f.fin:%Y-%m}", f.campagne_id, f.campagnes_autorisees)
     if (f.fin - f.debut).days > 366:
-        raise HTTPException(400, "Une série jour par jour porte sur un an au plus.")
-    return r.serie_jours(db, f)
+        raise HTTPException(400, "Une série jour par jour ou semaine par semaine porte sur un an au plus.")
+    return r.serie_semaines(db, f) if pas == "semaine" else r.serie_jours(db, f)
 
 
 DIMENSIONS = ("campagne", "lancement", "ligne", "service", "site", "groupe", "conseiller", "motif", "canal", "agent")
@@ -111,10 +111,10 @@ def verbatims(recherche: str | None = None, note: str | None = None, f: r.Filtre
 
 @router.get("/export")
 def exporter(vue: str, format: str = "xlsx", dim: str = "campagne", mois: str | None = None, recherche: str | None = None,
-             note: str | None = None, pas: str = "jour", f: r.Filtres = Depends(filtres), db: Session = Depends(get_db),
-             u: Utilisateur = Depends(lecteurs)):
+             note: str | None = None, pas: str = "jour", controles_termines: bool = False, f: r.Filtres = Depends(filtres),
+             db: Session = Depends(get_db), u: Utilisateur = Depends(lecteurs)):
     if vue == "sondages_complets":
-        return _sondages_complets(f, db, u, format)
+        return _sondages_complets(f, db, u, format, controles_termines)
     if vue == "tout":
         return _tout(f, db, u, format, recherche, note)
     if vue == "dimension":
@@ -227,17 +227,30 @@ def _tout(f: r.Filtres, db: Session, u: Utilisateur, format: str, recherche: str
                     headers={"Content-Disposition": f'attachment; filename="{nom}"'})
 
 
-def _sondages_complets(f: r.Filtres, db: Session, u: Utilisateur, format: str):
+def _sondages_complets(f: r.Filtres, db: Session, u: Utilisateur, format: str, controles_termines: bool = False):
     """Une ligne par client sondé, une feuille par questionnaire (réponses, commentaires, corrections, contrôles)."""
     if not a_droit(db, u, "reporting.sondages_complets"):
         raise HTTPException(403, "Vous n'avez pas le droit d'exporter les sondages complets.")
     if format != "xlsx":
         raise HTTPException(400, "Les sondages complets s'exportent en Excel (une feuille par questionnaire).")
     lot = r.charger(db, f)  # périmètre du rôle et du site déjà appliqué par les filtres
-    feuilles = sondages_complets.construire(db, lot.entrees, voir_numeros=a_droit(db, u, "reporting.voir_numeros"))
+    bilan: dict = {}
+    feuilles = sondages_complets.construire(db, lot.entrees, voir_numeros=a_droit(db, u, "reporting.voir_numeros"),
+                                            seulement_termines=controles_termines, bilan=bilan)
+    # Première feuille : de quoi reconnaître une photo provisoire (contrôles encore en cours au moment de l'export)
+    export = [["Exporté le", datetime.now().strftime("%d/%m/%Y à %H:%M")], ["Exporté par", u.nom],
+              *_filtres_appliques(db, f)[:1], *_filtres_appliques(db, f)[2:],
+              ["Sondages du périmètre", bilan["sondes"]],
+              ["Dont contrôles encore en cours", bilan["en_cours"]],
+              ["Option", "Seulement les sondages aux contrôles terminés" if controles_termines else "Tous les sondages"],
+              ["Sondages exportés", bilan["exportes"]]]
+    if bilan["en_cours"] and not controles_termines:
+        export.append(["Attention", "Des contrôles sont encore en cours : leurs résultats peuvent encore changer."])
+    feuilles = {"Export": (["Information", "Valeur"], export), **feuilles}
     contenu, ecrites = fichiers.classeur(feuilles)
     journaliser(db, u.id, "export.sondages_complets", f"lancement:{f.lancement_id}" if f.lancement_id else "reporting",
-                apres={"debut": str(f.debut), "fin": str(f.fin), "campagne_id": f.campagne_id, "lignes": sum(ecrites.values())})
+                apres={"debut": str(f.debut), "fin": str(f.fin), "campagne_id": f.campagne_id, "lignes": bilan["exportes"],
+                       "controles_termines": controles_termines})
     db.commit()
     nom = f"SONDOO_sondages_complets{'_lancement' + str(f.lancement_id) if f.lancement_id else ''}_{f.debut:%Y%m%d}-{f.fin:%Y%m%d}.xlsx"
     return Response(contenu, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

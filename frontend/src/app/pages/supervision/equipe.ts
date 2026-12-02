@@ -2,7 +2,7 @@ import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
 import { nettoyer } from '../../shared/telechargement';
@@ -107,14 +107,16 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
               <label class="field">Type <select [(ngModel)]="filtre.type" (ngModelChange)="chargerOnglet()">
                 <option value="tous">Relectures et contre-appels</option><option value="relecture">Relectures</option><option value="contre_appel">Contre-appels</option></select></label>
               <label class="field">État <select [(ngModel)]="filtre.statut" (ngModelChange)="chargerOnglet()">
-                <option value="a_traiter">À traiter (non relu, anomalie, à rappeler)</option><option value="tous">Tous</option>
+                <option value="a_traiter">À traiter (non relu, anomalie, à contre-appeler)</option><option value="tous">Tous</option>
                 @for (st of statutsDuType(); track st[0]) { <option [value]="st[0]">{{ st[1] }}</option> }</select></label>
               <label class="field">Agent <select [(ngModel)]="filtre.agent_id" (ngModelChange)="chargerOnglet()"><option [ngValue]="null">Tous</option>
                 @for (a of agents(); track a.id) { <option [ngValue]="a.id">{{ a.nom }}</option> }</select></label>
               <label class="field">Raison <select [(ngModel)]="filtre.raison" (ngModelChange)="chargerOnglet()"><option [ngValue]="null">Toutes</option>
                 @for (r of raisons(); track r[0]) { <option [ngValue]="r[0]">{{ r[1] }}</option> }</select></label>
-              <label class="field">Lancement <select [(ngModel)]="filtre.lancement_id" (ngModelChange)="chargerOnglet()"><option [ngValue]="null">Tous</option>
-                @for (l of lancements(); track l.id) { <option [ngValue]="l.id">#{{ l.id }} {{ l.campagne }}</option> }</select></label>
+              <label class="field">Lancement <select [(ngModel)]="filtre.lancement_id" (ngModelChange)="chargerOnglet()">
+                  <option [ngValue]="null">Tous</option>
+                  @if (lancementsEnCours().length) { <optgroup label="En cours">@for (l of lancementsEnCours(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
+                  @if (lancementsClotures().length) { <optgroup label="Clôturés">@for (l of lancementsClotures(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }</select></label>
             </div>
             <table>
               <tr><th>Type</th><th>Entrée</th><th>Agent</th><th>Ligne</th><th>Raison</th><th>Issue déclarée</th><th class="n">Durée</th><th>État</th><th>Anomalie / commentaire</th><th>Date</th></tr>
@@ -124,7 +126,10 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
                   <td>{{ issue(c.issue) }}@if (c.numero) { <div class="mono sub">{{ c.numero }}</div> }</td>
                   <td class="n">{{ c.duree_s != null ? duree(c.duree_s) : '—' }}</td>
                   <td><span class="badge {{ classe(c.statut) }}">{{ c.statut_libelle }}</span></td>
-                  <td class="sub">{{ c.commentaire }}@if (c.suivi) { <div>Suite : {{ c.suivi }}</div> }</td>
+                  <td class="sub">{{ c.commentaire }}@if (c.suivi) { <div>Suite : {{ c.suivi }}</div> }
+                    @if (c.type === 'contre_appel' && (c.essais || c.statut === 'a_controler')) {
+                      <div>Essai {{ c.essais }}/{{ c.essais_max }}@if (c.rappel_a) { · rappeler le {{ c.rappel_a | date: 'dd/MM à HH:mm' }} }@if (c.relecture_id) { · pour une anomalie }</div>
+                    }</td>
                   <td>{{ c.cree_le | date: 'dd/MM HH:mm' }}</td></tr>
               } @empty { <tr><td colspan="10" class="empty">Aucun contrôle avec ces filtres.</td></tr> }
             </table>
@@ -134,7 +139,10 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
               <h2>Tirer des contre-appels</h2>
               <p class="sub">Rappelez un petit échantillon de clients déclarés « Sondé » ou « Injoignable » et notez ce que le client confirme.</p>
               <div class="row">
-                <select [(ngModel)]="lancementContre">@for (l of lancements(); track l.id) { <option [ngValue]="l.id">#{{ l.id }} {{ l.campagne }}</option> }</select>
+                <select [(ngModel)]="lancementContre">
+                  @if (lancementsEnCours().length) { <optgroup label="En cours">@for (l of lancementsEnCours(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
+                  @if (lancementsClotures().length) { <optgroup label="Clôturés">@for (l of lancementsClotures(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
+                </select>
                 <input type="number" class="num" min="1" max="200" [(ngModel)]="nombreContre" />
                 <button class="primary" [disabled]="!lancementContre" (click)="tirerContreAppels()">Tirer au hasard</button>
               </div>
@@ -145,6 +153,10 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
         @case ('signalements') {
           <div class="card">
             <div class="row"><h2 style="margin:0">Signalements des agents</h2><span class="spacer"></span>
+              <select [(ngModel)]="filtre.lancement_id" (ngModelChange)="chargerOnglet()" title="Lancement">
+                <option [ngValue]="null">Tous les lancements</option>
+                  @if (lancementsEnCours().length) { <optgroup label="En cours">@for (l of lancementsEnCours(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
+                  @if (lancementsClotures().length) { <optgroup label="Clôturés">@for (l of lancementsClotures(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }</select>
               <select [(ngModel)]="filtreSignalement" (ngModelChange)="chargerOnglet()"><option value="ouvert">À traiter</option><option value="traite">Traités</option><option value="tous">Tous</option></select></div>
             <p class="sub">Entrées qu'un agent a lui-même signalées pendant l'appel. Les alertes calculées automatiquement sur les appels sont dans l'onglet suivant.</p>
             <table>
@@ -162,6 +174,10 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
         @case ('alertes') {
           <div class="card">
             <div class="row"><h2 style="margin:0">Alertes sur les appels</h2><span class="spacer"></span>
+              <select [(ngModel)]="filtre.lancement_id" (ngModelChange)="chargerOnglet()" title="Lancement">
+                <option [ngValue]="null">Tous les lancements</option>
+                  @if (lancementsEnCours().length) { <optgroup label="En cours">@for (l of lancementsEnCours(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
+                  @if (lancementsClotures().length) { <optgroup label="Clôturés">@for (l of lancementsClotures(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }</select>
               <select [(ngModel)]="filtreAlertes" (ngModelChange)="chargerOnglet()"><option value="non">À voir</option><option value="oui">Déjà vues</option><option value="toutes">Toutes</option></select>
               @if (auth.peut('supervision.noter') && filtreAlertes === 'non' && alertesTentatives().length) {
                 <button (click)="marquerVues(alertesTentatives())">Tout marquer comme vu</button>
@@ -232,6 +248,10 @@ export class EquipePage {
   agents = signal<any[]>([]);
   rappels = signal<any[]>([]);
   lancements = signal<any[]>([]);
+  /** Lancements des filtres de contrôle : en cours et clôturés non purgés. */
+  lancementsSuivis = signal<any[]>([]);
+  lancementsEnCours = computed(() => this.lancementsSuivis().filter((l) => l.statut === 'valide'));
+  lancementsClotures = computed(() => this.lancementsSuivis().filter((l) => l.statut === 'cloture'));
   controles = signal<any[]>([]);
   signalements = signal<any[]>([]);
   portefeuilles = signal<any[]>([]);
@@ -260,6 +280,12 @@ export class EquipePage {
   private minuteur?: ReturnType<typeof setInterval>;
 
   constructor() {
+    // Lien depuis la page d'un lancement : /equipe?onglet=controles&lancement=12
+    const q = inject(ActivatedRoute).snapshot.queryParamMap;
+    const lid = Number(q.get('lancement'));
+    if (lid) this.filtre = { ...this.filtre, lancement_id: lid, statut: 'tous' };
+    const o = q.get('onglet') as Onglet | null;
+    if (o && ['equipe', 'controles', 'signalements', 'alertes', 'portefeuilles'].includes(o)) this.onglet.set(o);
     this.charger();
     inject(DestroyRef).onDestroy(() => clearInterval(this.minuteur));
   }
@@ -317,8 +343,13 @@ export class EquipePage {
       this.agents.set(r.agents);
       this.rappels.set(r.rappels);
       this.compteurs.set({ a_controler: r.a_controler, signalements: r.signalements, tentatives_a_voir: r.tentatives_a_voir });
-      this.lancements.set(await firstValueFrom(this.http.get<any[]>('/api/supervision/lancements-ouverts')));
-      this.lancementContre ??= this.lancements()[0]?.id ?? null;
+      const [ouverts, suivis] = await Promise.all([
+        firstValueFrom(this.http.get<any[]>('/api/supervision/lancements-ouverts')),
+        firstValueFrom(this.http.get<any[]>('/api/supervision/lancements')),
+      ]);
+      this.lancements.set(ouverts);
+      this.lancementsSuivis.set(suivis);
+      this.lancementContre ??= this.filtre.lancement_id ?? suivis[0]?.id ?? null;
       if (!this.pf.lancement_id && this.lancements()[0]) {
         this.pf.lancement_id = this.lancements()[0].id;
         this.chargerLignes();
@@ -350,9 +381,9 @@ export class EquipePage {
       this.controles.set(liste);
       this.compteursControles.set(cc);
     } else if (o === 'alertes') {
-      this.alertesTentatives.set(await firstValueFrom(this.http.get<any[]>('/api/supervision/tentatives-signalees', { params: { vues: this.filtreAlertes } })));
+      this.alertesTentatives.set(await firstValueFrom(this.http.get<any[]>('/api/supervision/tentatives-signalees', { params: nettoyer({ vues: this.filtreAlertes, lancement_id: this.filtre.lancement_id }) })));
     } else if (o === 'signalements') {
-      this.signalements.set(await firstValueFrom(this.http.get<any[]>('/api/supervision/signalements', { params: { statut: this.filtreSignalement } })));
+      this.signalements.set(await firstValueFrom(this.http.get<any[]>('/api/supervision/signalements', { params: nettoyer({ statut: this.filtreSignalement, lancement_id: this.filtre.lancement_id }) })));
     } else if (o === 'portefeuilles') {
       this.portefeuilles.set(await firstValueFrom(this.http.get<any[]>('/api/supervision/portefeuilles')));
     }

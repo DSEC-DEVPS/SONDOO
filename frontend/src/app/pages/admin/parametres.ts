@@ -73,8 +73,9 @@ const RUBRIQUES: Rubrique[] = [
         { k: 'min_tentatives_agent', libelle: '… à partir de', type: 'nombre', unite: 'tentatives' },
         { k: 'heure_donnees_manquantes', libelle: 'Données manquantes : contrôle à', type: 'nombre', unite: 'h' },
       ] },
-      { cle: 'controle', titre: 'Relecture des questionnaires', ref: '10.4', aide: 'Part des questionnaires de chaque agent tirés au hasard.', champs: [
+      { cle: 'controle', titre: 'Relecture et contre-appels', ref: '10.4', aide: 'Part des questionnaires de chaque agent tirés au hasard ; essais de contre-appel (pas de réponse ou « rappelez-moi ») avant « Client injoignable », de 1 à 5.', champs: [
         { k: 'taux_relecture', libelle: 'Relire', type: 'pct', unite: '% des questionnaires' },
+        { k: 'contre_appel_essais', libelle: 'Contre-appel : essais', type: 'nombre', unite: 'avant « injoignable »' },
       ] },
     ],
   },

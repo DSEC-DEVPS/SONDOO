@@ -178,6 +178,7 @@ def compteurs(db: Session, entrees: list[Entree], defs: _Definitions | None = No
         if (q := ind.get("CSAT")) and (rg := rang(q, rep.get(q["code"]))) is not None:
             c["csat_reponses"] += 1
             c["csat_favorables"] += rg >= 4
+            c["dsat_defavorables"] += rg <= 2  # DSAT : Insatisfait et Très insatisfait (rangs 1 et 2)
         if (q := ind.get("NPS")) and rep.get(q["code"]) not in (None, ""):
             try:
                 note = int(rep[q["code"]])
@@ -210,7 +211,10 @@ def taux(c: dict) -> dict:
         "tentatives_par_sonde": round(c["tentatives"] / c["sondees"], 2) if c.get("sondees") else None,
         "delai_median_jours": c.get("delai_median_jours"),
         "csat": div("csat_favorables", "csat_reponses"), "nps": nps, "fcr": div("fcr_oui", "fcr_reponses"),
+        # DSAT : même dénominateur que le CSAT ; inconnu pour les mois agrégés avant son introduction
+        "dsat": None if c.get("dsat_inconnu") else div("dsat_defavorables", "csat_reponses"),
         "csat_reponses": c.get("csat_reponses", 0), "nps_reponses": c.get("nps_reponses", 0),
+        "fcr_reponses": c.get("fcr_reponses", 0), "contact": c.get("contact", 0),
     }
 
 
@@ -232,8 +236,26 @@ def serie_jours(db: Session, f: Filtres, lot: "Lot | None" = None) -> list[dict]
     res = []
     j = f.debut
     while j <= f.fin:
-        res.append({"jour": j, **taux(compteurs(db, par_jour.get(j, []), defs))})
+        res.append({"jour": j, "debut": j, "fin": j, **taux(compteurs(db, par_jour.get(j, []), defs))})
         j += timedelta(days=1)
+    return res
+
+
+def serie_semaines(db: Session, f: Filtres, lot: "Lot | None" = None) -> list[dict]:
+    """Semaine par semaine (du lundi au dimanche, bornée à la période) : plus lisible quand les sondages d'un jour
+    sont peu nombreux."""
+    lot = lot or charger(db, f)
+    defs = _Definitions(db)
+    par_semaine: dict[date, list[Entree]] = defaultdict(list)
+    for e in lot.entrees:
+        j = e.final_le.date()
+        par_semaine[j - timedelta(days=j.weekday())].append(e)
+    res = []
+    lundi = f.debut - timedelta(days=f.debut.weekday())
+    while lundi <= f.fin:
+        debut, fin = max(lundi, f.debut), min(lundi + timedelta(days=6), f.fin)
+        res.append({"jour": debut, "debut": debut, "fin": fin, **taux(compteurs(db, par_semaine.get(lundi, []), defs))})
+        lundi += timedelta(days=7)
     return res
 
 
@@ -321,7 +343,7 @@ def actualiser_mois(db: Session, mois: str) -> int:
     existants = {(i.campagne_id, i.ligne): i for i in db.scalars(select(IndicateurMensuel).where(IndicateurMensuel.mois == mois))}
     objectifs = {(l.campagne_id, l.ligne): l.volume_reel for l in db.scalars(select(CalculetteLigne))}
     champs = ("finales", "contact", "sondees", "refus", "tentatives", "csat_favorables", "csat_reponses", "nps_promoteurs",
-              "nps_detracteurs", "nps_reponses", "fcr_oui", "fcr_reponses")
+              "nps_detracteurs", "nps_reponses", "fcr_oui", "fcr_reponses", "dsat_defavorables")
     for cle, entrees in groupes.items():
         c = compteurs(db, entrees, defs)
         i = existants.get(cle) or IndicateurMensuel(mois=mois, campagne_id=cle[0], ligne=cle[1])
@@ -354,6 +376,10 @@ def serie_mois(db: Session, debut: str, fin: str, campagne_id: int | None = None
             for k in ("finales", "contact", "sondees", "refus", "tentatives", "csat_favorables", "csat_reponses",
                       "nps_promoteurs", "nps_detracteurs", "nps_reponses", "fcr_oui", "fcr_reponses"):
                 total[k] += getattr(i, k)
+            if i.dsat_defavorables is None:  # mois agrégé avant le DSAT et dont les entrées sont purgées
+                total["dsat_inconnu"] += i.csat_reponses
+            else:
+                total["dsat_defavorables"] += i.dsat_defavorables
         res.append({"mois": x, **taux(total)})
     return res
 

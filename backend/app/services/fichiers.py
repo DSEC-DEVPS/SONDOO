@@ -117,7 +117,7 @@ COLONNES_INDICATEURS = [
     ("finales", "Entrées terminées", None), ("sondees", "Sondées", None), ("joignabilite", "Joignabilité (%)", pourcent),
     ("completion", "Complétion (%)", pourcent), ("reussite", "Réussite (%)", pourcent), ("taux_refus", "Refus (%)", pourcent),
     ("tentatives_par_sonde", "Tentatives par sondé", None), ("delai_median_jours", "Délai ticket → sondage (jours)", None),
-    ("csat", "CSAT (%)", pourcent), ("nps", "NPS", None), ("fcr", "FCR (%)", pourcent),
+    ("csat", "CSAT (%)", pourcent), ("dsat", "DSAT (%)", pourcent), ("nps", "NPS", None), ("fcr", "FCR (%)", pourcent),
 ]
 
 

@@ -1,11 +1,11 @@
 # SONDOO – Notes de version : évolutions de novembre 2026
 
 Livraison unique regroupant sept chantiers, faite sur le code reçu (`SONDOO.zip`).
-Migrations : **0005 à 0008**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
+Migrations : **0005 à 0009**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
 Sauvegardez la base avant de mettre à jour.
 
 Vérifications faites :
-- **Tests automatiques** : 124 tests passent, contre 63 au départ.
+- **Tests automatiques** : 129 tests passent, contre 63 au départ.
 - **Migrations sur MariaDB 10.11** :
   - la base de départ est au schéma reçu (0004), avec un lancement validé par l'ancien code ;
   - les migrations ont été appliquées, annulées, puis réappliquées ;
@@ -172,6 +172,36 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 - Les opérateurs s'appellent « est l'une de » et « n'est aucune de », avec les réponses en cases à cocher. La phrase de relecture place les parenthèses.
 - Le format des règles, le moteur et la vérification côté serveur ne changent pas ; les règles existantes s'ouvrent telles quelles. Le serveur refuse un groupe vide et plus de 3 niveaux d'imbrication.
 - Vérifié : 3 000 règles imbriquées tirées au hasard donnent le même résultat sur le poste agent et sur le serveur.
+
+---
+
+## Supervision des lancements clôturés, contre-appels, DSAT et courbe (demande du 2 décembre)
+
+**Lancements clôturés encore suivis**
+- Les filtres Contrôles, Signalements et Alertes, et le tirage des contre-appels, proposent les lancements **en cours** et les lancements **clôturés** dont les données ne sont pas encore purgées, rangés en deux groupes, avec « · clôturé le jj/mm ».
+- La page d'un lancement affiche une carte **Contrôles** (compteurs par état, signalements à traiter, alertes à voir) et un lien « Ouvrir dans la Supervision » filtré sur ce lancement. L'onglet Équipe et les portefeuilles ne changent pas.
+
+**Contre-appel simplifié**
+- Trois issues : **Confirmé**, **Non confirmé** (commentaire obligatoire), **À rappeler** (pas de réponse, ou le client demande d'être rappelé plus tard ; date de rappel facultative).
+- Chaque « À rappeler » compte un essai. Au nombre d'essais fixé dans Paramètres (« Relecture et contre-appels », 2 par défaut, de 1 à 5), le contre-appel se termine en **Client injoignable**.
+- Un contre-appel non encore noté s'affiche « À contre-appeler ».
+- **Non confirmé** met la relecture de l'entrée en **Anomalie à traiter**, avec le commentaire (une relecture est créée si l'entrée n'en avait pas).
+- Depuis une anomalie, on peut la corriger, la clore, ou **Demander un contre-appel**. Un **Confirmé** sur ce contre-appel clôt l'anomalie automatiquement. Un client déjà contre-appelé n'est pas rappelé une seconde fois.
+- Un contrôle terminé n'est jamais rouvert à la main.
+
+**Export « Sondages complets »**
+- Nouvelle colonne **État des contrôles** (Aucun contrôle, Contrôle en cours, Terminé : …) et colonnes « Contre-appel : essais » et « Contre-appel demandé pour une anomalie ».
+- Option **contrôles terminés seulement**, depuis la page du lancement et depuis Reporting.
+- Une première feuille **Export** indique la date, l'auteur, les filtres, le nombre de sondages et combien ont encore un contrôle en cours.
+
+**DSAT**
+- DSAT = part des notes 1 et 2 (Insatisfait, Très insatisfait), sur la même base que le CSAT. Elle figure dans les tuiles, la courbe, le mois par mois, les axes et les exports.
+
+**Courbe des tendances**
+- Taille réelle, graduations rondes (0 à 100 % pour les taux), pas **Jour / Semaine / Mois** (choisi selon la période ; Mois seulement sans filtre autre que la campagne), barres grises du volume, infobulle, message quand il n'y a rien à tracer.
+- Les points sont reliés sans trou : une période sans donnée est sautée, une vraie valeur 0 est tracée à 0.
+
+**Migration 0009** : nombre d'essais, date de rappel et lien vers l'anomalie sur les contrôles ; compteur DSAT mensuel. Les contre-appels déjà « injoignables » reçoivent 1 essai. Testée sur MariaDB (appliquée, annulée, réappliquée ; `alembic check` sans écart).
 
 ---
 

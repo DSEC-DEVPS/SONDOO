@@ -29,7 +29,7 @@ from ..services import constitution as cons
 from ..services import modeles as mod
 from ..services import perimetre
 from ..services import surveillance
-from ..services.audit import journaliser
+from ..services.audit import journaliser, parametre
 
 router = APIRouter(prefix="/api/lancements", tags=["lancements"])
 pilotage = permission("lancements.calculer")
@@ -257,6 +257,7 @@ def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depen
     controles = [{"id": c.id, "type": c.type, "statut": c.statut, "statut_libelle": statut_controle(c.type, c.statut),
                   "raison": c.raison, "raison_libelle": RAISONS_CONTROLE.get(c.raison, c.raison), "commentaire": c.commentaire,
                   "controle_par": noms.get(c.controle_par), "controle_le": c.controle_le, "suivi": c.suivi,
+                  "essais": c.essais or 0, "rappel_a": c.rappel_a, "relecture_id": c.relecture_id,
                   "suivi_par": noms.get(c.suivi_par), "suivi_le": c.suivi_le}
                  for c in db.scalars(select(Controle).where(Controle.entree_id == eid).order_by(Controle.type.desc()))]
     signalements = [{"id": s.id, "agent": noms.get(s.agent_id), "motif": s.motif,
@@ -269,6 +270,7 @@ def fiche_entree(eid: int, db: Session = Depends(get_db), u: Utilisateur = Depen
             "donnees": e.donnees, "contexte": e.contexte, "attribuee_a": e.attribuee_a, "nb_tentatives": e.nb_tentatives,
             "rappel_a": e.rappel_a, "questionnaire": version.definition if version else None, "controles": controles,
             "signalements": signalements,
+            "contre_appel_essais_max": int((parametre(db, "controle") or {}).get("contre_appel_essais", 2)),
             "tentatives": [{"agent": nom, "debut": t.debut, "fin": t.fin, "issue": t.issue, "note": t.note,
                             "signalee": t.signalee, "motif_signalement": t.motif_signalement,
                             "vue_par": noms.get(t.vue_par), "vue_le": t.vue_le} for t, nom in tentatives],
