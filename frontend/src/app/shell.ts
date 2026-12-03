@@ -2,52 +2,57 @@ import { HttpClient } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { Auth, LIBELLES_ROLES, Role } from './core/auth';
+import { ListeCampagnes } from './core/campagnes';
 import { Icone } from './shared/icone';
 
 interface Lien {
   lien: string;
   libelle: string | Partial<Record<Role | 'defaut', string>>;
   icone: string;
-  roles: Role[];
+  /** Permission de la matrice des droits qui donne accès à l'écran */
+  perm: string | string[];
   compteur?: 'supervision' | 'rappels';
 }
 interface Section { titre: string; liens: Lien[]; campagnes?: boolean }
 
-const TOUS: Role[] = ['admin', 'gestionnaire', 'responsable', 'superviseur', 'agent', 'lecteur'];
-const CONFIGURENT_CAMPAGNES: Role[] = ['admin', 'gestionnaire', 'responsable', 'superviseur'];
 
 /** Menu organisé par usage : le travail du jour, les campagnes, le paramétrage, l'analyse, l'administration. */
 const MENU: Section[] = [
   {
     titre: 'Au quotidien',
     liens: [
-      { lien: '/poste', libelle: 'Poste agent', icone: 'poste', roles: ['agent', 'superviseur'], compteur: 'rappels' },
-      { lien: '/equipe', libelle: 'Supervision', icone: 'supervision',
-        roles: ['superviseur', 'gestionnaire', 'responsable', 'admin'], compteur: 'supervision' },
-      { lien: '/lancements', libelle: 'Lancements', icone: 'lancements', roles: ['admin', 'gestionnaire', 'responsable', 'superviseur'] },
+      { lien: '/poste', libelle: 'Poste agent', icone: 'poste', perm: 'poste.sonder', compteur: 'rappels' },
+      { lien: '/equipe', libelle: 'Supervision', icone: 'supervision', perm: 'supervision.suivre', compteur: 'supervision' },
+      { lien: '/lancements', libelle: 'Lancements', icone: 'lancements', perm: 'lancements.consulter' },
+      { lien: '/distribution', libelle: 'Distribution', icone: 'distribution', perm: 'lancements.distribuer' },
     ],
   },
   { titre: 'Campagnes', liens: [], campagnes: true },
   {
     titre: 'Paramétrage',
     liens: [
-      { lien: '/sources', libelle: 'Données sources', icone: 'sources', roles: ['admin', 'gestionnaire', 'responsable'] },
-      { lien: '/referentiels', libelle: 'Référentiels questionnaires', icone: 'referentiels', roles: CONFIGURENT_CAMPAGNES },
+      { lien: '/sources', libelle: 'Données sources', icone: 'sources', perm: 'sources.consulter' },
+      { lien: '/modeles', libelle: 'Modèles de campagne', icone: 'modeles', perm: 'modeles.consulter' },
+      { lien: '/referentiels', libelle: 'Référentiels questionnaires', icone: 'referentiels', perm: 'referentiels.consulter' },
     ],
   },
   {
     titre: 'Analyse',
     liens: [{ lien: '/reporting', libelle: { agent: 'Mes chiffres', superviseur: "Chiffres de l'équipe", defaut: 'Tableaux de bord' },
-      icone: 'reporting', roles: TOUS }],
+      icone: 'reporting', perm: 'reporting.consulter' },
+      { lien: '/causes', libelle: "Causes d'insatisfaction", icone: 'causes', perm: ['causes.consulter', 'causes.analyser', 'causes.arborescence'] }],
   },
   {
     titre: 'Administration',
     liens: [
-      { lien: '/admin/utilisateurs', libelle: 'Comptes et équipes', icone: 'comptes', roles: ['admin'] },
-      { lien: '/admin/exclusions', libelle: "Listes d'exclusion", icone: 'exclusions', roles: ['admin'] },
-      { lien: '/conservation', libelle: 'Conservation des données', icone: 'conservation', roles: ['admin', 'responsable'] },
-      { lien: '/admin/parametres', libelle: 'Paramètres', icone: 'parametres', roles: ['admin'] },
-      { lien: '/admin/journal', libelle: "Journal d'audit", icone: 'journal', roles: ['admin', 'responsable'] },
+      { lien: '/admin/utilisateurs', libelle: 'Comptes', icone: 'comptes', perm: ['admin.utilisateurs', 'admin.utilisateurs_consulter'] },
+      { lien: '/admin/equipes', libelle: 'Équipes', icone: 'equipes', perm: 'admin.equipes' },
+      { lien: '/admin/sites', libelle: 'Sites', icone: 'sites', perm: 'admin.sites' },
+      { lien: '/admin/droits', libelle: 'Matrice des droits', icone: 'droits', perm: 'admin.droits' },
+      { lien: '/admin/exclusions', libelle: "Listes d'exclusion", icone: 'exclusions', perm: 'admin.exclusions' },
+      { lien: '/conservation', libelle: 'Conservation des données', icone: 'conservation', perm: 'conservation.exporter' },
+      { lien: '/admin/parametres', libelle: 'Paramètres', icone: 'parametres', perm: 'admin.parametres' },
+      { lien: '/admin/journal', libelle: "Journal d'audit", icone: 'journal', perm: 'admin.journal' },
     ],
   },
 ];
@@ -101,6 +106,9 @@ function ecrirePreference(cle: string, v: boolean) {
                       <span class="puce" aria-hidden="true"></span><span class="txt">{{ c.nom }}</span>
                       @if (!c.actif) { <span class="etat">inactive</span> }
                     </a>
+                  }
+                  @if (auth.peut('campagnes.creer')) {
+                    <a routerLink="/modeles" [queryParams]="{ nouvelle: 1 }" class="campagne nouvelle"><span class="txt">+ Nouvelle campagne</span></a>
                   }
                 }
               </div>
@@ -222,6 +230,7 @@ function ecrirePreference(cle: string, v: boolean) {
     a.campagne { padding: 7px 16px 7px 24px; font-size: 13px; color: #ccc; }
     .puce { width: 8px; height: 8px; border: 2px solid #666; flex-shrink: 0; }
     a.campagne.on .puce, a.campagne:hover .puce { border-color: var(--orange); background: var(--orange); }
+    a.campagne.nouvelle { color: #999; font-style: italic; }
     .etat { font-size: 11px; color: #888; }
     .pastille { background: var(--orange); color: #000; font-size: 11px; font-weight: 700; min-width: 20px; height: 20px; padding: 0 6px;
       display: grid; place-items: center; }
@@ -275,7 +284,8 @@ function ecrirePreference(cle: string, v: boolean) {
 export class Shell {
   auth = inject(Auth);
   private http = inject(HttpClient);
-  campagnes = signal<{ id: number; nom: string; actif: boolean }[]>([]);
+  private liste = inject(ListeCampagnes);
+  campagnes = this.liste.campagnes;
   alertes = signal<any[]>([]);
   alertesOuvertes = signal(false);
   compteurs = signal<Record<string, number>>({});
@@ -290,13 +300,19 @@ export class Shell {
   menu = computed(() => {
     const r = this.auth.role();
     if (!r) return [];
-    return MENU.map((s) => ({ ...s, liens: s.liens.filter((l) => this.auth.a(...l.roles)) }))
-      .filter((s) => (s.campagnes ? this.auth.a(...CONFIGURENT_CAMPAGNES) && this.campagnes().length > 0 : s.liens.length > 0));
+    return MENU.map((s) => ({ ...s, liens: s.liens.filter((l) => this.auth.peut(...([] as string[]).concat(l.perm))) }))
+      .filter((s) => (s.campagnes ? this.auth.peut('campagnes.consulter') && this.campagnes().length > 0 : s.liens.length > 0));
   });
   initiales = computed(() => (this.auth.utilisateur()?.nom ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((m) => m[0]).join('').toUpperCase());
-  libelleRole = computed(() => (this.auth.role() ? LIBELLES_ROLES[this.auth.role()!] : ''));
+  /** Profil de la matrice des droits et site de rattachement */
+  libelleRole = computed(() => {
+    const u = this.auth.utilisateur();
+    if (!u) return '';
+    const profil = u.profil_libelle ?? LIBELLES_ROLES[u.role];
+    return u.site ? `${profil} · ${u.site.nom}` : profil;
+  });
 
-  voitAlertes = this.auth.a(...CONFIGURENT_CAMPAGNES);
+  voitAlertes = this.auth.peut('supervision.suivre');
 
   constructor() {
     const minuteurs: ReturnType<typeof setInterval>[] = [];
@@ -312,18 +328,18 @@ export class Shell {
       document.removeEventListener('keydown', fermer);
     });
     if (this.voitAlertes) {
-      this.http.get<any[]>('/api/campagnes').subscribe((c) => this.campagnes.set(c));
+      this.liste.recharger();
       // Les alertes sont calculées par le serveur ; l'écran les relit au rythme des autres écrans de suivi
       const lireAlertes = () => this.http.get<any[]>('/api/supervision/alertes').subscribe({ next: (a) => this.alertes.set(a), error: () => {} });
       lireAlertes();
       minuteurs.push(setInterval(lireAlertes, 30_000));
     }
     const lireCompteurs = () => {
-      if (this.auth.a('superviseur')) {
+      if (this.auth.peut('supervision.suivre')) {
         this.http.get<any>('/api/supervision/equipe').subscribe({
           next: (e) => this.compteurs.update((c) => ({ ...c, supervision: (e.a_controler ?? 0) + (e.signalements ?? 0) })), error: () => {} });
       }
-      if (this.auth.a('agent', 'superviseur')) {
+      if (this.auth.peut('poste.sonder')) {
         this.http.get<any[]>('/api/agent/rappels').subscribe({ next: (r) => this.compteurs.update((c) => ({ ...c, rappels: r.length })), error: () => {} });
       }
     };

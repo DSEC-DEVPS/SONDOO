@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 from sqlalchemy import func, select
 
 from app.models import (
+    AnalyseCause,
     DejaSonde,
     Entree,
     Fichier,
@@ -14,7 +15,6 @@ from app.models import (
     Lancement,
     NumeroPermanent,
     SrcTicketCloture,
-    SuiviClient,
     Utilisateur,
 )
 from app.services import file_appel, reporting
@@ -67,6 +67,7 @@ def test_indicateurs_calcul_a_la_main(client, db):
     assert abs(s["reussite"] - 5 / 8) < 1e-9
     assert abs(s["taux_refus"] - 1 / 7) < 1e-9
     assert abs(s["csat"] - 0.4) < 1e-9
+    assert abs(s["dsat"] - 0.4) < 1e-9  # Insatisfait + Très insatisfait : 2 sur 5, même dénominateur que le CSAT
     assert abs(s["fcr"] - 0.6) < 1e-9
     assert s["tentatives_par_sonde"] == 8 / 5
     # Filtre par axe (11.2) et par ligne
@@ -76,10 +77,8 @@ def test_indicateurs_calcul_a_la_main(client, db):
     # COPC : 5 sondés pour un objectif mensuel de 1 313 sur BACK OFFICE_CM
     copc = {x["ligne"]: x for x in client.get("/api/reporting/copc", headers=g).json() if x["campagne_id"] == campagne.id}
     assert copc["BACK OFFICE_CM"]["sondes"] == 5 and copc["BACK OFFICE_CM"]["objectif"] == 1313
-    # F-06 : le client « Très insatisfait » est remonté au gestionnaire
-    clients = client.get("/api/reporting/clients", headers=g).json()
-    assert len(clients) == 1 and "Très insatisfait" in clients[0]["motif"]
-    assert client.post(f"/api/reporting/clients/{clients[0]['id']}/traiter", headers=g, json={"action": "Rappel par le BO"}).status_code == 200
+    # Les clients insatisfaits se suivent désormais dans « Causes d'insatisfaction »
+    assert client.get("/api/reporting/clients", headers=g).status_code in (404, 405)
 
 
 def test_nps():
@@ -91,12 +90,18 @@ def test_droits_et_verbatims(client, db):
     _jeu(client, db)
     g = connecter(client, "gestionnaire")
     v = client.get("/api/reporting/verbatims", headers=g, params={"recherche": "facture"}).json()
-    assert len(v) == 1 and "76 12 34 56" in v[0]["texte"] and v[0]["note"] == "Très insatisfait"
-    # Le lecteur ne voit aucun numéro, même cité dans un verbatim, ni l'entrée
+    assert len(v) == 1 and "76 12 34 56" in v[0]["texte"] and v[0]["csat"] == "Très insatisfait"
+    # Par défaut, le lecteur voit les numéros comme tout le monde
     lec = connecter(client, "lecteur")
     vl = client.get("/api/reporting/verbatims", headers=lec).json()
+    assert vl and "76 12 34 56" in vl[0]["texte"]
+    # Si l'administrateur retire « voir les numéros » au profil : plus aucun numéro, même cité, ni l'entrée
+    adm = connecter(client, "admin", "Admin123!")
+    assert client.put("/api/droits/profils/lecteur/permissions/reporting.voir_numeros", headers=adm,
+                      json={"accorde": False}).status_code == 200
+    vl = client.get("/api/reporting/verbatims", headers=connecter(client, "lecteur")).json()
     assert vl and "76 12" not in vl[0]["texte"] and vl[0]["entree_id"] is None
-    assert client.get("/api/reporting/clients", headers=lec).status_code == 403
+    assert client.get("/api/causes/a-analyser", headers=lec).status_code == 403
     assert client.get("/api/reporting/synthese", headers=lec).json()["indicateurs"]["sondees"] == 5
     # L'agent ne voit que ses chiffres
     a2 = connecter(client, "agent2")
@@ -108,10 +113,10 @@ def test_droits_et_verbatims(client, db):
     assert wb.active["A1"].value == "Ligne" and wb.active["A2"].value == "BACK OFFICE_CM"
     r = client.get("/api/reporting/export", headers=lec, params={"vue": "verbatims", "format": "csv"})
     assert r.content.decode("utf-8-sig").startswith("Date;Campagne") and "76 12" not in r.content.decode("utf-8-sig")
-    # Rapport mensuel
-    f = client.post("/api/reporting/rapports", headers=g, json={"mois": f"{date.today():%Y-%m}"}).json()
-    r = client.get(f"/api/reporting/fichiers/{f['id']}", headers=lec)
-    assert r.status_code == 200 and "Suivi COPC" in load_workbook(io.BytesIO(r.content)).sheetnames
+    # Plus de rapport mensuel : « Tout exporter » sur le mois le remplace, dans le périmètre de chacun
+    assert client.post("/api/reporting/rapports", headers=g, json={"mois": f"{date.today():%Y-%m}"}).status_code in (404, 405)
+    r = client.get("/api/reporting/export", headers=lec, params={"vue": "tout"})
+    assert r.status_code == 200 and any(n.startswith("COPC") for n in load_workbook(io.BytesIO(r.content)).sheetnames)
 
 
 def test_conservation(client, db):
@@ -145,7 +150,65 @@ def test_conservation(client, db):
     assert db.scalar(select(func.count()).select_from(NumeroPermanent)) == permanents_avant
     assert db.scalar(select(func.count()).select_from(IndicateurMensuel)) > 0
     assert client.get("/api/reporting/serie", headers=resp, params={"pas": "mois"}).json() == serie_avant
-    assert db.scalar(select(func.count()).select_from(SuiviClient)) == 0
+    assert db.scalar(select(func.count()).select_from(AnalyseCause)) == 0
     # Le journal garde la trace de l'export ; un gestionnaire n'y a pas accès
     assert db.scalar(select(func.count()).select_from(Fichier).where(Fichier.type == "archive")) == 2
     assert client.get("/api/conservation/historique", headers=connecter(client, "gestionnaire")).status_code == 403
+
+
+def test_export_tout_le_tableau_de_bord(client, db):
+    import io
+
+    from openpyxl import load_workbook
+
+    _jeu(client, db)
+    g = connecter(client, "gestionnaire")
+    r = client.get("/api/reporting/export", headers=g, params={"vue": "tout"})
+    assert r.status_code == 200, r.text
+    wb = load_workbook(io.BytesIO(r.content))
+    noms = wb.sheetnames
+    assert noms[:4] == ["Filtres", "Synthèse", "Jour par jour", "Mois par mois"]
+    assert {"Par campagne", "Par ligne", "Par conseiller", "Par agent", "Agents", "Verbatims"} <= set(noms)
+    assert any(n.startswith("COPC ") for n in noms)
+    synth = {l[0]: l for l in wb["Synthèse"].iter_rows(min_row=2, values_only=True)}
+    attendu = client.get("/api/reporting/synthese", headers=g).json()["indicateurs"]
+    assert synth["Sondées"][1] == attendu["sondees"]
+    # Les filtres sont appliqués et rappelés ; la série mensuelle s'explique quand elle ne peut pas suivre
+    r = client.get("/api/reporting/export", headers=g, params={"vue": "tout", "ligne": "Facturation"})
+    wb = load_workbook(io.BytesIO(r.content))
+    assert ("Ligne", "Facturation") in list(wb["Filtres"].iter_rows(min_row=2, values_only=True))
+    assert "ne se filtre que par campagne" in wb["Mois par mois"]["A2"].value
+    assert client.get("/api/reporting/export", headers=g, params={"vue": "tout", "format": "csv"}).status_code == 400
+
+
+def test_dsat_par_mois_et_dans_les_exports(client, db):
+    _jeu(client, db)
+    g = connecter(client, "gestionnaire")
+    mois = datetime.now().strftime("%Y-%m")
+    lignes = client.get("/api/reporting/serie", headers=g, params={"pas": "mois", "debut": f"{mois}-01"}).json()
+    assert abs(lignes[-1]["dsat"] - 0.4) < 1e-9
+    # Mois agrégé avant le DSAT et purgé : DSAT inconnu (et non 0 %)
+    from app.models import IndicateurMensuel
+    for i in db.scalars(select(IndicateurMensuel).where(IndicateurMensuel.mois == mois)):
+        i.dsat_defavorables = None
+    db.commit()
+    assert reporting.taux({"csat_reponses": 5, "csat_favorables": 2, "dsat_inconnu": 5})["dsat"] is None
+    import io
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(client.get("/api/reporting/export", headers=g, params={"vue": "tout"}).content))
+    cellules = {v for ws in wb for r in ws.iter_rows(values_only=True) for v in r}
+    assert "DSAT (%)" in cellules  # synthèse, jour par jour, mois par mois et axes ont leur colonne DSAT
+
+
+def test_serie_par_semaine(client, db):
+    _jeu(client, db)
+    g = connecter(client, "gestionnaire")
+    from datetime import date as d_
+    aujourdhui = d_.today()
+    debut = aujourdhui - timedelta(days=20)
+    semaines = client.get("/api/reporting/serie", headers=g, params={"pas": "semaine", "debut": str(debut), "fin": str(aujourdhui)}).json()
+    assert semaines[0]["debut"] == str(debut) and semaines[-1]["fin"] == str(aujourdhui)
+    assert all(d_.fromisoformat(s["debut"]).weekday() == 0 for s in semaines[1:])  # chaque semaine commence un lundi
+    assert sum(s["sondees"] for s in semaines) == 5 and sum(s["csat_reponses"] for s in semaines) == 5
+    jours = client.get("/api/reporting/serie", headers=g, params={"pas": "jour", "debut": str(debut), "fin": str(aujourdhui)}).json()
+    assert sum(j["sondees"] for j in jours) == 5 and len(jours) == 21

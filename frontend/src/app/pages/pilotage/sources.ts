@@ -4,6 +4,7 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
+import { CatalogueSources } from './catalogue-sources';
 
 interface Lot {
   id: number; nom_fichier: string; type_source: string | null; origine: string; statut: string; charge_le: string;
@@ -26,7 +27,7 @@ export const TYPES_SOURCE: Record<string, string> = {
 
 @Component({
   selector: 'app-sources',
-  imports: [DatePipe, DecimalPipe, FormsModule],
+  imports: [DatePipe, DecimalPipe, FormsModule, CatalogueSources],
   template: `
     <div class="page">
       <div class="page-head">
@@ -46,10 +47,10 @@ export const TYPES_SOURCE: Record<string, string> = {
             <span>Type :</span>
             <select [(ngModel)]="type">
               <option value="">Reconnu d'après les colonnes</option>
-              @for (t of types; track t[0]) { <option [value]="t[0]">{{ t[1] }}</option> }
+              @for (t of typesActifs(); track t.code) { <option [value]="t.code">{{ t.nom }}</option> }
             </select>
           </div>
-          <p class="sub" style="margin-top:8px">Créations et clôtures ont les mêmes en-têtes : choisissez le type, ou mettez « creation » / « cloture » dans le nom du fichier.</p>
+          <p class="sub" style="margin-top:8px">Créations et clôtures ont les mêmes en-têtes : choisissez le type, ou mettez « creation » / « cloture » dans le nom du fichier. Une nouvelle source se déclare dans le catalogue ci-dessous.</p>
         </div>
         @if (enCours()) { <div class="alert info" style="margin-top:12px">Chargement en cours…</div> }
         @if (erreur()) { <div class="alert danger" style="margin-top:12px">{{ erreur() }}</div> }
@@ -65,6 +66,8 @@ export const TYPES_SOURCE: Record<string, string> = {
           }
         </table></div>
       </div>
+
+      <app-catalogue-sources (change)="chargerTypes()" />
 
       <div class="card">
         <h2>Historique des chargements</h2>
@@ -86,7 +89,7 @@ export const TYPES_SOURCE: Record<string, string> = {
         <div class="row">
           <h2 style="margin:0">Correspondance des colonnes</h2>
           <select [ngModel]="typeCorr()" (ngModelChange)="chargerCorrespondances($event)">
-            @for (t of types; track t[0]) { <option [value]="t[0]">{{ t[1] }}</option> }
+            @for (t of typesSysteme; track t[0]) { <option [value]="t[0]">{{ t[1] }}</option> }
           </select>
         </div>
         <p class="sub" style="margin-top:8px">Libellé de chaque colonne dans l'export. Si un export CRM, Dimelo ou Bigdata change ses en-têtes, il suffit de mettre à jour ce libellé : aucun développement n'est nécessaire.
@@ -98,12 +101,12 @@ export const TYPES_SOURCE: Record<string, string> = {
           @for (c of correspondances(); track c.colonne) {
             <tr [class.modifie]="c.libelle_export !== c.defaut">
               <td><strong>{{ nomColonne(c.colonne) }}</strong></td>
-              <td><input [(ngModel)]="c.libelle_export" [disabled]="!auth.a('responsable')" style="width:100%" /></td>
-              <td class="sub">{{ c.defaut }} @if (c.libelle_export !== c.defaut && auth.a('responsable')) { <button class="ghost" (click)="c.libelle_export = c.defaut">rétablir</button> }</td>
+              <td><input [(ngModel)]="c.libelle_export" [disabled]="!auth.peut('sources.parametrer')" style="width:100%" /></td>
+              <td class="sub">{{ c.defaut }} @if (c.libelle_export !== c.defaut && auth.peut('sources.parametrer')) { <button class="ghost" (click)="c.libelle_export = c.defaut">rétablir</button> }</td>
             </tr>
           }
         </table>
-        @if (auth.a('responsable')) {
+        @if (auth.peut('sources.parametrer')) {
           <div class="row" style="margin-top:12px"><button class="primary" (click)="enregistrerCorrespondances()">Enregistrer</button>
             <span class="sub">S'applique aux prochains fichiers chargés.</span></div>
         } @else { <p class="sub" style="margin-top:8px">Modifiable par le responsable des campagnes ou l'administrateur.</p> }
@@ -125,7 +128,12 @@ export class Sources {
   enCours = signal(false);
   erreur = signal('');
   type = '';
-  types = Object.entries(TYPES_SOURCE);
+  typesSysteme = Object.entries(TYPES_SOURCE);
+  /** Toutes les sources du catalogue, y compris celles déclarées sans code. */
+  catalogue = signal<{ code: string; nom: string; actif: boolean }[]>([]);
+  typesActifs() {
+    return this.catalogue().filter((t) => t.actif);
+  }
 
   auth = inject(Auth);
   typeCorr = signal('cloture');
@@ -135,7 +143,13 @@ export class Sources {
 
   constructor() {
     this.charger();
+    this.chargerTypes();
     this.chargerCorrespondances('cloture');
+  }
+
+  chargerTypes() {
+    this.http.get<any[]>('/api/sources/types').subscribe((t) => this.catalogue.set(t));
+    this.charger();
   }
 
   nomColonne(c: string) {
@@ -165,7 +179,7 @@ export class Sources {
   }
 
   libelle(t: string | null) {
-    return t ? TYPES_SOURCE[t] ?? t : '—';
+    return t ? TYPES_SOURCE[t] ?? this.catalogue().find((x) => x.code === t)?.nom ?? t : '—';
   }
 
   charger() {

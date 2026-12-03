@@ -2,35 +2,53 @@ import { DatePipe, JsonPipe, PercentPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, effect, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
+import { ListeCampagnes } from '../../core/campagnes';
+import { Reglages } from '../../shared/reglages';
 import { Questionnaires } from './questionnaires';
 
 const JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 
 @Component({
   selector: 'app-campagne',
-  imports: [FormsModule, PercentPipe, DatePipe, JsonPipe, Questionnaires],
+  imports: [FormsModule, PercentPipe, DatePipe, JsonPipe, Questionnaires, Reglages, RouterLink],
   template: `
     <div class="page">
       @if (fiche(); as f) {
         <div class="page-head">
-          <div><h1>Campagne {{ f.nom }}</h1><p class="sub">Configurée une fois, réutilisée par tous les lancements.</p></div>
+          <div><h1>Campagne {{ f.nom }}</h1><p class="sub">Configurée une fois, réutilisée par tous les lancements.
+            @if (f.modele) { Modèle : <a [routerLink]="['/modeles', f.modele.id]">{{ f.modele.nom }}</a>@if (f.capacites) { · {{ f.capacites.strategie_libelle }}}. }</p></div>
         </div>
+        @if (!f.capacites) { <div class="alert danger">Cette campagne n'a pas de modèle publié : ses lancements ne peuvent pas être calculés.</div> }
         <div class="tabs">
-          @for (o of ongletsDe(f.type); track o[0]) { <button [class.active]="onglet() === o[0]" (click)="onglet.set(o[0])">{{ o[1] }}</button> }
+          @for (o of ongletsDe(f); track o[0]) { <button [class.active]="onglet() === o[0]" (click)="onglet.set(o[0])">{{ o[1] }}</button> }
         </div>
         @if (message()) { <div class="alert ok">{{ message() }}</div> }
         @if (erreur()) { <div class="alert danger">{{ erreur() }}</div> }
 
         @switch (onglet()) {
           @case ('fiche') {
+            @if (!f.geree) { <div class="alert info">Campagne gérée par un autre site : votre site traite certains de ses lancements et la consulte en lecture.</div> }
+            <div class="card">
+              <h2>Sites</h2>
+              <div class="row">
+                <label class="field">Site qui gère la campagne
+                  <select [(ngModel)]="f.site_id" [disabled]="!f.vision_globale">@for (s of sites(); track s.id) { <option [ngValue]="s.id">{{ s.nom }}</option> }</select></label>
+                <label class="field">Site qui traite ses lancements
+                  <select [(ngModel)]="f.site_executant_id" [disabled]="!f.geree || !auth.peut('campagnes.parametrer')">
+                    <option [ngValue]="null">Le site exécutant par défaut ({{ siteDefaut() }})</option>
+                    @for (s of sites(); track s.id) { <option [ngValue]="s.id" [disabled]="!s.actif">{{ s.nom }}</option> }</select></label>
+              </div>
+              <p class="sub">Exception propre à cette campagne : ses lancements iront à ce site à la validation. L'assignation reste modifiable lancement par lancement.</p>
+            </div>
             <div class="card">
               <h2>Exclusion</h2>
               <div class="row">
                 <label class="field">Délai d'exclusion DEJA SONDE (jours)
-                  <input type="number" class="num" [(ngModel)]="f.delai_exclusion_jours" [disabled]="!auth.a('responsable')" /></label>
-                @if (!auth.a('responsable')) { <span class="sub">Modifiable par le responsable des campagnes.</span> }
+                  <input type="number" class="num" [(ngModel)]="f.delai_exclusion_jours" [disabled]="!auth.peut('campagnes.delai_exclusion')" /></label>
+                @if (!auth.peut('campagnes.delai_exclusion')) { <span class="sub">Modifiable par le responsable des campagnes.</span> }
               </div>
             </div>
             <div class="card">
@@ -52,52 +70,34 @@ const JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
                 </div>
               </div>
             </div>
-            @if (f.type === 'froid') {
+            @if (f.capacites?.parametres?.length) {
               <div class="card">
-                <h2>Filtre des lignes FO B2B</h2>
-                <div class="row">
-                  <label class="field">Groupes concernés <input [ngModel]="f.filtres?.exclure_motif?.groupes?.join(', ')" (ngModelChange)="majFiltreGroupes(f, $event)" /></label>
-                  <label class="field">Retirer si le motif contient <input [ngModel]="f.filtres?.exclure_motif?.texte" (ngModelChange)="majFiltreTexte(f, $event)" /></label>
-                </div>
+                <h2>Réglages du modèle</h2>
+                <p class="sub">Valeurs propres à cette campagne, utilisées par les filtres et les règles de son modèle.</p>
+                <app-reglages [parametres]="f.capacites.parametres" [(valeurs)]="reglages" [lectureSeule]="!auth.peut('campagnes.parametrer') || !f.geree" />
               </div>
             }
-            @if (f.type === 'oe') {
-              <div class="card">
-                <h2>Sélection OE</h2>
-                <label class="field">Créations de la semaine dont le motif contient le mot
-                  <input [ngModel]="f.filtres?.motif_contient ?? 'OE'" (ngModelChange)="majFiltre(f, 'motif_contient', $event)" /></label>
-              </div>
-            }
-            @if (f.type === 'dimelo') {
-              <div class="card">
-                <h2>Canaux Dimelo</h2>
-                <label class="field">Renommer le canal « dimelo_sdk » en
-                  <input [ngModel]="f.filtres?.renommer_canaux?.dimelo_sdk ?? 'WhatsApp'" (ngModelChange)="majFiltre(f, 'renommer_canaux', { dimelo_sdk: $event })" /></label>
-                <p class="sub">Si Dimelo ne renvoie rien pour une conversation, le canal du CRM est conservé.</p>
-              </div>
-            }
-            @if (f.type !== 'oe') {
+            @if (f.capacites?.preparation_auto) {
               <div class="card">
                 <label class="chk"><input type="checkbox" [ngModel]="!!f.filtres?.preparation_auto" (ngModelChange)="majFiltre(f, 'preparation_auto', $event)" />
                   Préparer automatiquement le lancement de la veille dès que ses données sont chargées</label>
                 <p class="sub">Le calcul est fait par le planificateur ; la validation reste toujours humaine.</p>
               </div>
             }
-            <button class="primary" (click)="enregistrerFiche(f)">Enregistrer la fiche</button>
+            @if (f.geree && auth.peut('campagnes.parametrer')) { <button class="primary" (click)="enregistrerFiche(f)">Enregistrer la fiche</button> }
 
-            @if (f.type === 'chaud' || f.type === 'svi' || f.type === 'oe') {
+            @if (f.capacites?.capacite || f.capacites?.volume || f.capacites?.planchers?.length) {
               <div class="card" style="margin-top:16px">
                 <h2>Paramètres de calcul des quotas</h2>
                 <p class="sub">Séparés de la calculette. Ils peuvent aussi être changés pour un seul lancement, à sa création.</p>
                 <div class="row">
-                  @if (f.type !== 'oe') {
+                  @if (f.capacites.capacite) {
                     <label class="field">Capacité journalière de l'équipe <input type="number" class="num" min="1" [(ngModel)]="pq.capacite" /></label>
                   }
-                  @if (f.type === 'svi') {
-                    <label class="field">Plancher ABANDON <input type="number" class="num" min="0" [(ngModel)]="pq.plancher_abandon" /></label>
-                    <label class="field">Plancher AVEC SORTIE <input type="number" class="num" min="0" [(ngModel)]="pq.plancher_avec_sortie" /></label>
+                  @for (l of f.capacites.planchers; track l) {
+                    <label class="field">Plancher {{ l }} <input type="number" class="num" min="0" [ngModel]="pq.planchers?.[l]" (ngModelChange)="majPlancher(l, $event)" /></label>
                   }
-                  @if (f.type === 'oe') {
+                  @if (f.capacites.volume) {
                     <label class="field">Volume proposé par défaut <input type="number" class="num" min="1" [(ngModel)]="pq.volume_oe" /></label>
                   }
                   <button style="align-self:flex-end" (click)="enregistrerParametresQuota()">Enregistrer les paramètres</button>
@@ -146,19 +146,19 @@ const JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
           @case ('correspondances') {
             @if (correspondances(); as c) {
               @if (c.groupes_sans_correspondance.length) {
-                <div class="alert warn">Groupes des clôtures de la veille sans correspondance (ils bloquent le lancement) :
+                <div class="alert warn">Valeurs de la veille sans correspondance (elles bloquent le lancement) :
                   @for (g of c.groupes_sans_correspondance; track g) { <button class="ghost" (click)="ajouterCorrespondance(g)">+ {{ g }}</button> }
                 </div>
               }
               <div class="card">
-                <div class="row" style="margin-bottom:12px"><h2 style="margin:0">Groupes de traitement CRM → lignes de la calculette</h2><span class="spacer"></span>
+                <div class="row" style="margin-bottom:12px"><h2 style="margin:0">Valeurs des sources → lignes de la calculette</h2><span class="spacer"></span>
                   <button (click)="ajouterCorrespondance('')">Ajouter</button><button class="primary" (click)="enregistrerCorrespondances()">Enregistrer</button></div>
                 <table>
-                  <tr><th>Groupe CRM</th><th>Pris dans</th><th>Traitement</th><th>Ligne de la calculette</th><th></th></tr>
+                  <tr><th>Valeur</th><th>Pris dans</th><th>Traitement</th><th>Ligne de la calculette</th><th></th></tr>
                   @for (x of c.correspondances; track $index) {
                     <tr>
                       <td><input [(ngModel)]="x.valeur_source" /></td>
-                      <td><select [(ngModel)]="x.origine"><option value="cloture">Clôtures (BO, Expert, SAV)</option><option value="creation">Créations (FO)</option></select></td>
+                      <td><select [(ngModel)]="x.origine">@for (o of fiche()?.capacites?.origines_correspondance ?? []; track o) { <option [value]="o">{{ nomSource(o) }}</option> }</select></td>
                       <td><select [(ngModel)]="x.action"><option value="ligne">Rattacher à une ligne</option><option value="tout_prendre">Tout prendre (sans quota)</option><option value="ecarter">Écarter</option></select></td>
                       <td>@if (x.action === 'ligne') { <select [(ngModel)]="x.ligne">@for (l of calculette(); track l.ligne) { <option [value]="l.ligne">{{ l.ligne }}</option> }</select> }</td>
                       <td><button class="ghost danger" (click)="c.correspondances.splice($index, 1)">Retirer</button></td>
@@ -196,10 +196,19 @@ export class CampagnePage {
   id = input.required<string>();
   onglets = [['fiche', 'Fiche'], ['calculette', 'Calculette COPC'], ['correspondances', 'Correspondances'], ['questionnaire', 'Questionnaire'], ['historique', 'Historique']];
   pq: any = {};
+  reglages: Record<string, any> = {};
+  private liste = inject(ListeCampagnes);
+  sites = signal<any[]>([]);
+  siteDefaut = computed(() => this.sites().find((s) => s.executant_defaut)?.nom ?? 'aucun');
+  private nomsSources = signal<Record<string, string>>({});
 
-  /** Dimelo et OE n'ont pas de calculette ; seul le froid a des correspondances groupes → KCRP. */
-  ongletsDe(type: string) {
-    return this.onglets.filter(([o]) => (o !== 'calculette' || !['dimelo', 'oe'].includes(type)) && (o !== 'correspondances' || type === 'froid'));
+  /** Les onglets suivent le modèle : la calculette seulement s'il en a une, la table de correspondance s'il l'utilise. */
+  ongletsDe(f: any) {
+    const c = f?.capacites;
+    return this.onglets.filter(([o]) => (o !== 'calculette' || c?.calculette) && (o !== 'correspondances' || c?.correspondances));
+  }
+  nomSource(code: string) {
+    return this.nomsSources()[code] ?? code;
   }
   jours = JOURS;
   onglet = signal('fiche');
@@ -215,15 +224,19 @@ export class CampagnePage {
   totalEchantillons = computed(() => this.calculette().reduce((s, l) => s + this.arrondi(l.volume_journalier_majore), 0));
 
   constructor() {
+    this.http.get<any[]>('/api/admin/sites').subscribe((s) => this.sites.set(s));
+    this.http.get<any>('/api/modeles/catalogue').subscribe((c) =>
+      this.nomsSources.set(Object.fromEntries(c.sources.map((x: any) => [x.code, x.nom]))));
     effect(() => {
       const id = this.id();
       this.http.get<any>(`/api/campagnes/${id}`).subscribe((f) => {
         this.fiche.set(f);
-        this.pq = { ...(f.parametres_quota ?? {}) };
-        if (!this.ongletsDe(f.type).some(([o]) => o === this.onglet())) this.onglet.set('fiche');
+        this.pq = { ...(f.parametres_quota ?? {}), planchers: { ...(f.parametres_quota?.planchers ?? {}) } };
+        this.reglages = JSON.parse(JSON.stringify(f.reglages ?? {}));
+        if (!this.ongletsDe(f).some(([o]) => o === this.onglet())) this.onglet.set('fiche');
+        if (f.capacites?.correspondances) this.http.get(`/api/campagnes/${id}/correspondances`).subscribe((c) => this.correspondances.set(c));
       });
       this.chargerCalculette();
-      this.http.get(`/api/campagnes/${id}/correspondances`).subscribe((c) => this.correspondances.set(c));
       this.http.get<any[]>(`/api/campagnes/${id}/historique`).subscribe((h) => this.historique.set(h));
     });
   }
@@ -252,28 +265,32 @@ export class CampagnePage {
   basculerJour(f: any, j: number) {
     f.jours_appel = f.jours_appel.includes(j) ? f.jours_appel.filter((x: number) => x !== j) : [...f.jours_appel, j].sort();
   }
-  majFiltreGroupes(f: any, v: string) {
-    f.filtres = { ...f.filtres, exclure_motif: { ...(f.filtres?.exclure_motif ?? {}), groupes: v.split(',').map((x) => x.trim()).filter(Boolean) } };
-  }
   majFiltre(f: any, cle: string, v: unknown) {
     f.filtres = { ...(f.filtres ?? {}), [cle]: v };
   }
-  majFiltreTexte(f: any, v: string) {
-    f.filtres = { ...f.filtres, exclure_motif: { ...(f.filtres?.exclure_motif ?? {}), texte: v } };
+  majPlancher(ligne: string, v: any) {
+    this.pq.planchers = { ...(this.pq.planchers ?? {}), [ligne]: v === '' || v === null ? null : Number(v) };
   }
 
   async enregistrerParametresQuota() {
     try {
-      await firstValueFrom(this.http.put(`/api/campagnes/${this.id()}/parametres-quota`, this.pq));
-      this.fiche.update((f) => ({ ...f, parametres_quota: { ...this.pq } }));
+      const { capacite, volume_oe, planchers } = this.pq;
+      const pq = await firstValueFrom(this.http.put<any>(`/api/campagnes/${this.id()}/parametres-quota`, { capacite, volume_oe, planchers }));
+      this.pq = { ...pq, planchers: { ...(pq.planchers ?? {}) } };
+      this.fiche.update((f) => ({ ...f, parametres_quota: pq }));
       this.notifier('Paramètres de quota enregistrés. Ils valent pour les lancements suivants.');
     } catch (e) { this.echec(e); }
   }
 
   async enregistrerFiche(f: any) {
-    const { id, type, parametres_quota, ...corps } = f;
+    const { id, type, parametres_quota, modele_id, modele, capacites, reglages, geree, vision_globale, ...corps } = f;
+    // Les réglages du modèle sont rangés avec les autres réglages de la campagne
+    corps.filtres = { ...(corps.filtres ?? {}), ...this.reglages };
     try {
-      this.fiche.set({ ...(await firstValueFrom(this.http.put<any>(`/api/campagnes/${id}`, corps))), parametres_quota });
+      const r = await firstValueFrom(this.http.put<any>(`/api/campagnes/${id}`, corps));
+      this.fiche.set({ ...r, parametres_quota, geree, vision_globale });
+      this.reglages = JSON.parse(JSON.stringify(r.reglages ?? {}));
+      this.liste.recharger();
       this.notifier('Fiche enregistrée. Les nouveaux paramètres valent pour les lancements suivants.');
     } catch (e) { this.echec(e); }
   }
@@ -309,7 +326,8 @@ export class CampagnePage {
   }
 
   ajouterCorrespondance(g: string) {
-    this.correspondances.update((c) => ({ ...c, correspondances: [...c.correspondances, { valeur_source: g, origine: 'cloture', action: 'ligne', ligne: null }] }));
+    const origines = this.fiche()?.capacites?.origines_correspondance ?? [];
+    this.correspondances.update((c) => ({ ...c, correspondances: [...c.correspondances, { valeur_source: g, origine: origines[0], action: 'ligne', ligne: null }] }));
   }
   async enregistrerCorrespondances() {
     const corps = this.correspondances().correspondances.map(({ origine, valeur_source, action, ligne }: any) => ({ origine, valeur_source, action, ligne }));

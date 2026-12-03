@@ -57,16 +57,17 @@ services:
       - api
     restart: unless-stopped
 
-  # Consultation de la base dans le navigateur, à la demande : docker compose --profile outils up -d adminer
+  # Consultation de la base dans le navigateur (http://localhost:8081), démarrée avec les autres conteneurs.
+  # Port lié à 127.0.0.1 : joignable depuis ce poste uniquement, jamais depuis le réseau.
   adminer:
     image: adminer:4.8.1
-    profiles: ["outils"]
     environment:
       ADMINER_DEFAULT_SERVER: mysql
     ports:
       - "127.0.0.1:${SONDOO_ADMINER_PORT:-8081}:8080"
     depends_on:
       - mysql
+    restart: unless-stopped
 
 volumes:
   mysql-data:

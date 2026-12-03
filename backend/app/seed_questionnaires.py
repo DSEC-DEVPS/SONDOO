@@ -216,6 +216,92 @@ BIBLIOTHEQUE = [
 ]
 
 
+# Exemples de règles de cohérence et de commentaires par réponse, à valider par le métier : ils sont proposés dans un
+# brouillon, jamais publiés d'office.
+def _regle(code, libelle, niveau, si, alors, message):
+    return {"code": code, "libelle": libelle, "niveau": niveau, "si": si, "alors": alors,
+            "message": {"fr": message, "bm": ""}, "a_valider_metier": True}
+
+
+REGLES_EXEMPLE = {
+    "chaud": [
+        _regle("R1", "Non résolue mais résolue au premier appel", "bloquante",
+               {"question": "Q2", "op": "eq", "valeur": "Non"}, {"question": "Q3", "op": "eq", "valeur": "Non"},
+               "La demande n'est pas résolue : elle ne peut pas l'avoir été dès le premier appel. Vérifiez Q2 et Q3."),
+        _regle("R2", "Très satisfait mais demande non résolue", "avertissement",
+               {"question": "Q1", "op": "eq", "valeur": "Très satisfait"}, {"question": "Q2", "op": "eq", "valeur": "Oui"},
+               "Le client se dit très satisfait alors que sa demande n'est pas résolue. Faites-le confirmer."),
+        _regle("R3", "Très insatisfait mais tout jugé excellent", "avertissement",
+               {"question": "Q1", "op": "eq", "valeur": "Très insatisfait"},
+               {"un_parmi": [{"question": "Q5", "op": "ne", "valeur": "Très satisfaisante"},
+                             {"question": "Q7", "op": "ne", "valeur": "Très satisfaisante"}]},
+               "Le client est très insatisfait mais juge très satisfaisantes les réponses et l'attitude du conseiller."),
+    ],
+    "dimelo": [
+        _regle("R1", "Très satisfait mais ne recommande pas", "avertissement",
+               {"question": "Q1", "op": "eq", "valeur": "Très satisfait"}, {"question": "Q7", "op": "gte", "valeur": 5},
+               "Le client se dit très satisfait mais donne une note de recommandation très basse (0 à 4)."),
+        _regle("R2", "Très insatisfait mais recommande fortement", "avertissement",
+               {"question": "Q1", "op": "eq", "valeur": "Très insatisfait"}, {"question": "Q7", "op": "lte", "valeur": 8},
+               "Le client est très insatisfait mais recommanderait fortement le service (9 ou 10)."),
+    ],
+}
+# Réponses qui appellent un commentaire : question → {valeur: (niveau, invite)}
+COMMENTAIRES_EXEMPLE = {
+    "chaud": {"Q3": {"Non": ("demande", "Combien de fois le client a-t-il dû rappeler ?")}},
+    "dimelo": {"Q2": {"Non": ("obligatoire", "Notez ce qu'il reste à faire pour le client.")}},
+}
+REGLES_EXEMPLE["oe"] = REGLES_EXEMPLE["chaud"]
+COMMENTAIRES_EXEMPLE["oe"] = COMMENTAIRES_EXEMPLE["chaud"]
+
+
+def definition_avec_exemples(type_: str, definition: dict) -> dict:
+    d = copy.deepcopy(definition)
+    for s in d.get("sections", []):
+        for q in s.get("questions", []):
+            for o in q.get("options") or []:
+                demande = COMMENTAIRES_EXEMPLE.get(type_, {}).get(q["code"], {}).get(o.get("valeur"))
+                if demande:
+                    o["commentaire"], o["invite"] = demande[0], {"fr": demande[1], "bm": ""}
+    d["regles"] = copy.deepcopy(REGLES_EXEMPLE.get(type_, []))
+    return d
+
+
+def proposer_regles_exemple(db: Session) -> None:
+    """Une fois par questionnaire : un brouillon avec les règles d'exemple, si la version publiée n'en a aucune
+    et qu'aucun brouillon n'est en cours (on ne touche jamais au travail du métier)."""
+    from .engine.questionnaire import analyser_regles, valider_definition
+    from .models import ParametreGlobal
+
+    p = db.get(ParametreGlobal, "_regles_exemple_proposees")
+    faits = set(p.valeur) if p else set()
+    for type_, nom, base, _ in QUESTIONNAIRES:
+        if type_ not in REGLES_EXEMPLE:
+            continue
+        camp = db.scalar(select(Campagne).where(Campagne.type == type_))
+        qst = camp and db.scalar(select(Questionnaire).where(
+            Questionnaire.campagne_id == camp.id, Questionnaire.base.is_(None) if base is None else Questionnaire.base == base))
+        if qst is None or qst.id in faits:
+            continue
+        derniere = db.scalar(select(QuestionnaireVersion).where(QuestionnaireVersion.questionnaire_id == qst.id)
+                             .order_by(QuestionnaireVersion.numero.desc()).limit(1))
+        if derniere is None or derniere.statut == "brouillon":
+            continue
+        faits.add(qst.id)
+        if derniere.definition.get("regles"):
+            continue
+        proposee = definition_avec_exemples(type_, derniere.definition)
+        if valider_definition(proposee) or analyser_regles(proposee)["erreurs"]:
+            continue  # questionnaire modifié par le métier : les exemples ne s'y appliquent plus
+        db.add(QuestionnaireVersion(questionnaire_id=qst.id, numero=derniere.numero + 1, statut="brouillon",
+                                    definition=proposee))
+    if p is None:
+        db.add(ParametreGlobal(cle="_regles_exemple_proposees", valeur=sorted(faits)))
+    else:
+        p.valeur = sorted(faits)
+    db.commit()
+
+
 def completer(db: Session, auteur_id: int | None) -> None:
     """Ajoute ce qui manque ; ne modifie jamais un élément existant (le métier a pu le changer)."""
     for nom, valeurs in ECHELLES.items():

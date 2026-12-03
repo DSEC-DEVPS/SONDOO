@@ -122,7 +122,7 @@ export class Referentiels {
   texteListe = signal('');
   message = signal('');
   erreur = signal('');
-  pilote = computed(() => this.auth.a('gestionnaire', 'responsable'));
+  pilote = computed(() => this.auth.peut('referentiels.gerer'));
   private valeursListe = computed(() => this.texteListe().split(/\r?\n/).map((l) => l.split('\t')[0].trim()).filter(Boolean));
   nbLignes = computed(() => this.valeursListe().length);
   doublons = computed(() => {

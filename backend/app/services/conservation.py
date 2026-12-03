@@ -13,8 +13,11 @@ from sqlalchemy.orm import Session
 
 from ..models import (
     TABLES_SOURCES,
+    SrcGenerique,
+    TypeSource,
     Alerte,
     Campagne,
+    AnalyseCause,
     Candidat,
     Controle,
     DejaSonde,
@@ -23,9 +26,9 @@ from ..models import (
     Lancement,
     NumeroPermanent,
     Quota,
+    JustificationCoherence,
     Reponse,
     Signalement,
-    SuiviClient,
     Tentative,
 )
 from . import fichiers, reporting
@@ -90,6 +93,8 @@ def exporter(db: Session, campagnes: list[int], debut: date, fin: date, mode: st
         c_tent = _colonnes(Tentative)
         c_rep = _colonnes(Reponse)
         c_quota = _colonnes(Quota)
+        c_just = _colonnes(JustificationCoherence)
+        c_cause = _colonnes(AnalyseCause)
         for l in lancements:
             entrees = list(db.scalars(select(Entree).where(Entree.lancement_id == l.id).order_by(Entree.id)))
             ids = [e.id for e in entrees]
@@ -106,12 +111,22 @@ def exporter(db: Session, campagnes: list[int], debut: date, fin: date, mode: st
             quotas = list(db.scalars(select(Quota).where(Quota.lancement_id == l.id).order_by(Quota.ordre)))
             feuilles["Tentatives"] = (c_tent, [_ligne_objet(t, c_tent) for t in tents])
             feuilles["Réponses"] = (c_rep, [_ligne_objet(r, c_rep) for r in reps])
+            justifs = list(db.scalars(select(JustificationCoherence).where(JustificationCoherence.entree_id.in_(ids))
+                                      .order_by(JustificationCoherence.id))) if ids else []
+            if justifs:
+                feuilles["Justifications"] = (c_just, [_ligne_objet(j, c_just) for j in justifs])
+            causes = list(db.scalars(select(AnalyseCause).where(AnalyseCause.entree_id.in_(ids))
+                                     .order_by(AnalyseCause.id))) if ids else []
+            if causes:
+                feuilles["Analyses de causes"] = (c_cause, [_ligne_objet(a, c_cause) for a in causes])
             feuilles["Grille de quotas"] = (c_quota, [_ligne_objet(q, c_quota) for q in quotas])
             contenu, n = fichiers.classeur(feuilles)
             nom = f"lancements/lancement_{l.id}_{noms[l.campagne_id]}_{l.date_reference:%Y%m%d}.xlsx"
             z.writestr(nom, contenu)
             attendu[f"entree:{l.id}"] = len(entrees)
-            ecrit[f"entree:{l.id}"] = sum(v for k, v in n.items() if k not in ("Tentatives", "Réponses", "Grille de quotas"))
+            ecrit[f"entree:{l.id}"] = sum(v for k, v in n.items()
+                                          if k not in ("Tentatives", "Réponses", "Grille de quotas", "Justifications",
+                                                       "Analyses de causes"))
             attendu[f"tentative:{l.id}"], ecrit[f"tentative:{l.id}"] = len(tents), n["Tentatives"]
             attendu[f"reponse:{l.id}"], ecrit[f"reponse:{l.id}"] = len(reps), n["Réponses"]
 
@@ -132,6 +147,18 @@ def exporter(db: Session, campagnes: list[int], debut: date, fin: date, mode: st
             contenu, n = fichiers.classeur({type_: (cols, [_ligne_objet(s, cols) for s in lignes])})
             z.writestr(f"sources/source_{type_}.xlsx", contenu)
             attendu[f"source:{type_}"], ecrit[f"source:{type_}"] = len(lignes), n[type_]
+        # Sources déclarées : une colonne par colonne déclarée, sous son libellé
+        for ts in db.scalars(select(TypeSource).where(TypeSource.systeme.is_(False)).order_by(TypeSource.code)):
+            cles = [c["cle"] for c in ts.colonnes or []]
+            entetes = ["id", "lot_id", "numero", "motif_rejet_numero", "date_ref", *[c["libelle"] for c in ts.colonnes or []]]
+            lignes = list(db.scalars(select(SrcGenerique).where(SrcGenerique.type_source == ts.code, SrcGenerique.date_ref >= b0,
+                                                                SrcGenerique.date_ref < b1).order_by(SrcGenerique.id)))
+            rangs = [[o.id, o.lot_id, o.numero, o.motif_rejet_numero, o.date_ref, *[(o.valeurs or {}).get(k) for k in cles]]
+                     for o in lignes]
+            feuille = ts.code[:31]
+            contenu, n = fichiers.classeur({feuille: (entetes, rangs)})
+            z.writestr(f"sources/source_{ts.code}.xlsx", contenu)
+            attendu[f"source:{ts.code}"], ecrit[f"source:{ts.code}"] = len(lignes), n[feuille]
 
     ecarts = {k: (attendu[k], ecrit.get(k)) for k in attendu if attendu[k] != ecrit.get(k)}
     details = {"campagnes": [noms[c] for c in campagnes], "debut": debut.isoformat(), "fin": fin.isoformat(), "mode": mode,
@@ -165,10 +192,11 @@ def _supprimer(db: Session, lancements: list[Lancement], campagnes: list[int], d
     gardes_ds = 0
     for lot in reporting._en_lots(ids_e):
         db.execute(delete(Reponse).where(Reponse.entree_id.in_(lot)))
+        db.execute(delete(JustificationCoherence).where(JustificationCoherence.entree_id.in_(lot)))
         db.execute(delete(Tentative).where(Tentative.entree_id.in_(lot)))
         db.execute(delete(Controle).where(Controle.entree_id.in_(lot)))
         db.execute(delete(Signalement).where(Signalement.entree_id.in_(lot)))
-        db.execute(delete(SuiviClient).where(SuiviClient.entree_id.in_(lot)))
+        db.execute(delete(AnalyseCause).where(AnalyseCause.entree_id.in_(lot)))
         db.execute(update(NumeroPermanent).where(NumeroPermanent.entree_id.in_(lot)).values(entree_id=None))
         # Le DEJA SONDE récent reste, sinon l'exclusion ne fonctionnerait plus ; il perd seulement son lien à l'entrée
         gardes_ds += db.execute(update(DejaSonde).where(DejaSonde.entree_id.in_(lot), DejaSonde.date > limite)
@@ -188,5 +216,6 @@ def _supprimer(db: Session, lancements: list[Lancement], campagnes: list[int], d
         for type_, table in TABLES_SOURCES.items():
             colonne = getattr(table, COLONNES_DATE_SOURCE[type_])
             db.execute(delete(table).where(colonne >= b0, colonne < b1))
+        db.execute(delete(SrcGenerique).where(SrcGenerique.date_ref >= b0, SrcGenerique.date_ref < b1))
     db.commit()
     return {"deja_sonde_gardes": gardes_ds, "delai_exclusion_max": delai_max}

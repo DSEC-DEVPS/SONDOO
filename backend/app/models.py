@@ -40,11 +40,45 @@ def maintenant() -> datetime:
 # --- Organisation ------------------------------------------------------------
 
 
+class Site(Base):
+    """Lieu d'organisation : gère des campagnes, traite des lancements. Sans lien avec le « site » d'un ticket.
+
+    Un site à vision globale voit et gère toutes les campagnes. Le site exécutant par défaut reçoit les lancements
+    validés (sauf exception propre à une campagne).
+    """
+
+    __tablename__ = "site"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nom: Mapped[str] = mapped_column(String(100), unique=True)
+    vision_globale: Mapped[bool] = mapped_column(Boolean, default=False)
+    executant_defaut: Mapped[bool] = mapped_column(Boolean, default=False)
+    actif: Mapped[bool] = mapped_column(Boolean, default=True)
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+
+
+class Profil(Base):
+    """Les 6 rôles d'origine et les profils créés dans la matrice. La famille fixe le périmètre (voir droits.py)."""
+
+    __tablename__ = "profil"
+    code: Mapped[str] = mapped_column(String(40), primary_key=True)
+    libelle: Mapped[str] = mapped_column(String(120), unique=True)
+    famille: Mapped[str] = mapped_column(String(20))
+    systeme: Mapped[bool] = mapped_column(Boolean, default=False)
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+
+
+class ProfilPermission(Base):
+    __tablename__ = "profil_permission"
+    profil: Mapped[str] = mapped_column(ForeignKey("profil.code"), primary_key=True)
+    permission: Mapped[str] = mapped_column(String(60), primary_key=True)
+
+
 class Equipe(Base):
     __tablename__ = "equipe"
     id: Mapped[int] = mapped_column(primary_key=True)
     nom: Mapped[str] = mapped_column(String(100), unique=True)
     superviseur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id", use_alter=True))
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
 
 
 class Utilisateur(Base):
@@ -53,7 +87,11 @@ class Utilisateur(Base):
     login: Mapped[str] = mapped_column(String(60), unique=True)
     nom: Mapped[str] = mapped_column(String(120))
     matricule: Mapped[str | None] = mapped_column(String(40))
+    # Famille du profil (l'un des 6 rôles d'origine) : fixe le périmètre et le fonctionnement (file d'appel…)
     role: Mapped[str] = mapped_column(String(20))
+    # Profil de la matrice des droits ; par défaut, le profil système du même nom que le rôle
+    profil: Mapped[str | None] = mapped_column(ForeignKey("profil.code"))
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
     mot_de_passe_hash: Mapped[str] = mapped_column(String(100))
     equipe_id: Mapped[int | None] = mapped_column(ForeignKey("equipe.id"))
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -70,6 +108,21 @@ class Utilisateur(Base):
     cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
 
     equipe: Mapped[Equipe | None] = relationship(foreign_keys=[equipe_id])
+
+
+class DerogationPermission(Base):
+    """Droit accordé ou retiré à une personne, en plus de son profil ; éventuellement jusqu'à une date."""
+
+    __tablename__ = "derogation_permission"
+    __table_args__ = (UniqueConstraint("utilisateur_id", "permission"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    utilisateur_id: Mapped[int] = mapped_column(ForeignKey("utilisateur.id"), index=True)
+    permission: Mapped[str] = mapped_column(String(60))
+    effet: Mapped[str] = mapped_column(String(10))  # autoriser | refuser
+    expire_le: Mapped[datetime | None] = mapped_column(DateTime)
+    motif: Mapped[str | None] = mapped_column(String(500))
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
 
 
 class StatutAgentHisto(Base):
@@ -118,7 +171,7 @@ class ImportLot(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     nom_fichier: Mapped[str] = mapped_column(String(255))
     empreinte: Mapped[str] = mapped_column(String(64), unique=True)
-    type_source: Mapped[str | None] = mapped_column(String(20))
+    type_source: Mapped[str | None] = mapped_column(String(30))
     origine: Mapped[str] = mapped_column(String(20))  # dossier | televersement
     statut: Mapped[str] = mapped_column(String(20))  # charge | rejete
     charge_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
@@ -207,6 +260,43 @@ class SrcSviAppel(_SourceMixin, Base):
     date_debut: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
 
+class TypeSource(Base):
+    """Catalogue des sources (3.2) : les 6 sources du système et les sources déclarées sans code.
+
+    `colonnes` : [{"cle", "libelle", "type"}] avec type texte | date | nombre | numero. Pour une source du système,
+    les clés sont les colonnes de sa table et les libellés restent modifiables par `CorrespondanceColonne`.
+    """
+
+    __tablename__ = "type_source"
+    code: Mapped[str] = mapped_column(String(30), primary_key=True)
+    nom: Mapped[str] = mapped_column(String(120), unique=True)
+    description: Mapped[str | None] = mapped_column(String(500))
+    systeme: Mapped[bool] = mapped_column(Boolean, default=False)
+    actif: Mapped[bool] = mapped_column(Boolean, default=True)
+    colonnes: Mapped[list] = mapped_column(JSON, default=list)
+    colonne_numero: Mapped[str | None] = mapped_column(String(60))
+    # Date de référence d'une ligne : la première de ces colonnes qui est renseignée
+    colonnes_date: Mapped[list] = mapped_column(JSON, default=list)
+    # Libellés d'en-têtes qui suffisent à reconnaître le fichier
+    signature: Mapped[list] = mapped_column(JSON, default=list)
+    # Mots du nom de fichier qui départagent deux sources aux mêmes en-têtes (créations et clôtures)
+    mots_nom_fichier: Mapped[list] = mapped_column(JSON, default=list)
+    ordre: Mapped[int] = mapped_column(Integer, default=100)
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+    modifie_le: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class SrcGenerique(_SourceMixin, Base):
+    """Lignes des sources déclarées : numéro normalisé, date de référence et valeurs des colonnes déclarées."""
+
+    __tablename__ = "src_generique"
+    __table_args__ = (Index("ix_src_generique_type_date", "type_source", "date_ref"),)
+    type_source: Mapped[str] = mapped_column(ForeignKey("type_source.code"))  # index composé avec date_ref
+    date_ref: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    valeurs: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 TABLES_SOURCES: dict[str, type[_SourceMixin]] = {
     "creation": SrcTicketCreation,
     "cloture": SrcTicketCloture,
@@ -220,11 +310,47 @@ TABLES_SOURCES: dict[str, type[_SourceMixin]] = {
 # --- Campagnes (module A) ----------------------------------------------------
 
 
+class ModeleCampagne(Base):
+    """Modèle de campagne : le déroulé d'un lancement (sources, filtres, découpage, dimensionnement…), versionné."""
+
+    __tablename__ = "modele_campagne"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    nom: Mapped[str] = mapped_column(String(120), unique=True)
+    description: Mapped[str | None] = mapped_column(String(1000))
+    systeme: Mapped[bool] = mapped_column(Boolean, default=False)  # livré avec SONDOO
+    actif: Mapped[bool] = mapped_column(Boolean, default=True)
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+
+
+class ModeleVersion(Base):
+    """brouillon → publie → archive. Un lancement garde la définition de la version en vigueur à son calcul."""
+
+    __tablename__ = "modele_version"
+    __table_args__ = (UniqueConstraint("modele_id", "numero"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    modele_id: Mapped[int] = mapped_column(ForeignKey("modele_campagne.id"), index=True)
+    numero: Mapped[int] = mapped_column(Integer)
+    statut: Mapped[str] = mapped_column(String(20), default="brouillon")
+    definition: Mapped[dict] = mapped_column(JSON, default=dict)
+    commentaire: Mapped[str | None] = mapped_column(String(500))
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+    publiee_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    publiee_le: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class Campagne(Base):
     __tablename__ = "campagne"
     id: Mapped[int] = mapped_column(primary_key=True)
     nom: Mapped[str] = mapped_column(String(100), unique=True)
-    type: Mapped[str] = mapped_column(String(10))
+    # Code du modèle d'origine (froid, chaud, svi, dimelo, oe…) : indicatif, aucun traitement n'en dépend
+    type: Mapped[str] = mapped_column(String(40))
+    modele_id: Mapped[int | None] = mapped_column(ForeignKey("modele_campagne.id"), index=True)
+    # Site gestionnaire ; site qui traite ses lancements par défaut, s'il diffère du site exécutant par défaut
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
+    site_executant_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"))
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
     delai_exclusion_jours: Mapped[int] = mapped_column(Integer, default=45)
     # Paramètres d'appel (7.3)
@@ -261,7 +387,8 @@ class ParametreQuota(Base):
     capacite: Mapped[int | None] = mapped_column(Integer)
     plancher_abandon: Mapped[int | None] = mapped_column(Integer)
     plancher_avec_sortie: Mapped[int | None] = mapped_column(Integer)
-    volume_oe: Mapped[int | None] = mapped_column(Integer)
+    volume_oe: Mapped[int | None] = mapped_column(Integer)  # volume par défaut des modèles « volume choisi »
+    planchers: Mapped[dict] = mapped_column(JSON, default=dict)  # ligne → plancher (stratégie avec planchers)
 
 
 class CorrespondanceLigne(Base):
@@ -306,6 +433,10 @@ class Lancement(Base):
     blocages: Mapped[list] = mapped_column(JSON, default=list)
     priorite: Mapped[int] = mapped_column(Integer, default=0)
     en_pause: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Site qui traite le lancement, et ses équipes retenues (liste vide : toutes les équipes du site). Chaque équipe
+    # retenue reçoit un lot d'entrées (Entree.equipe_id), fixé par la distribution du site exécutant.
+    site_executant_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
+    equipes: Mapped[list] = mapped_column(JSON, default=list)
     date_limite: Mapped[datetime | None] = mapped_column(DateTime)
     cree_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
@@ -367,6 +498,8 @@ class Entree(Base):
     reservee_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"), index=True)
     reservee_jusqua: Mapped[datetime | None] = mapped_column(DateTime)
     attribuee_a: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"), index=True)
+    # Lot d'équipe : quand un lancement est distribué entre plusieurs équipes, l'entrée n'est servie qu'à cette équipe
+    equipe_id: Mapped[int | None] = mapped_column(ForeignKey("equipe.id"), index=True)
     rappel_a: Mapped[datetime | None] = mapped_column(DateTime)
     rappel_agent_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     rappel_note: Mapped[str | None] = mapped_column(String(500))
@@ -388,6 +521,9 @@ class Tentative(Base):
     rappel_pour: Mapped[datetime | None] = mapped_column(DateTime)
     signalee: Mapped[bool] = mapped_column(Boolean, default=False)
     motif_signalement: Mapped[str | None] = mapped_column(String(120))
+    # Alerte automatique sur la tentative, marquée comme vue par la supervision
+    vue_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    vue_le: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Reponse(Base):
@@ -399,11 +535,29 @@ class Reponse(Base):
     valeur: Mapped[dict | list | str | int | float | None] = mapped_column(JSON)
     commentaire: Mapped[str | None] = mapped_column(Text)
     precision: Mapped[str | None] = mapped_column(String(500))  # texte saisi pour le choix « Autre » (B-12)
+    # commentaire demandé par une réponse choisie : {valeur de l'option: texte}
+    commentaires_choix: Mapped[dict | None] = mapped_column(JSON)
     saisie_par: Mapped[int] = mapped_column(ForeignKey("utilisateur.id"))
     saisie_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
     corrigee_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     motif_correction: Mapped[str | None] = mapped_column(String(500))
     ancienne_valeur: Mapped[dict | list | str | int | float | None] = mapped_column(JSON)
+
+
+class JustificationCoherence(Base):
+    """Justification donnée par l'agent pour une règle de cohérence « avertissement » non respectée."""
+
+    __tablename__ = "justification_coherence"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entree_id: Mapped[int] = mapped_column(ForeignKey("entree.id"), index=True)
+    tentative_id: Mapped[int | None] = mapped_column(ForeignKey("tentative.id"))
+    regle: Mapped[str] = mapped_column(String(40))
+    libelle: Mapped[str | None] = mapped_column(String(255))
+    message: Mapped[str | None] = mapped_column(String(500))
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    justification: Mapped[str] = mapped_column(Text)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
 
 
 # --- Supervision (module E) --------------------------------------------------
@@ -437,10 +591,20 @@ class Controle(Base):
     entree_id: Mapped[int] = mapped_column(ForeignKey("entree.id"), index=True)
     agent_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"), index=True)
     type: Mapped[str] = mapped_column(String(20))  # relecture | contre_appel
-    raison: Mapped[str] = mapped_column(String(40))  # echantillon | questionnaire_court | demande
-    # a_controler, puis conforme | a_verifier | corrige (relecture) ; confirme | non_confirme | injoignable (contre-appel)
+    raison: Mapped[str] = mapped_column(String(40))  # echantillon | questionnaire_court | demande | incoherence
+    # Relecture : a_controler (Non relu), conforme, a_verifier (Anomalie à traiter), puis corrige ou anomalie_close.
+    # Contre-appel : a_controler (À rappeler), confirme, non_confirme, injoignable. Libellés : app/libelles.py
     statut: Mapped[str] = mapped_column(String(20), default="a_controler", index=True)
     commentaire: Mapped[str | None] = mapped_column(String(500))
+    # Contre-appel : essais faits (sans réponse, ou client qui demande qu'on le rappelle) et heure demandée
+    essais: Mapped[int] = mapped_column(Integer, default=0)
+    rappel_a: Mapped[datetime | None] = mapped_column(DateTime)
+    # Contre-appel demandé depuis une anomalie : la relecture qu'il vient trancher
+    relecture_id: Mapped[int | None] = mapped_column(ForeignKey("controle.id"))
+    # Suite donnée à une anomalie : motif de la correction, ou commentaire de clôture
+    suivi: Mapped[str | None] = mapped_column(String(500))
+    suivi_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    suivi_le: Mapped[datetime | None] = mapped_column(DateTime)
     cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
     controle_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     controle_le: Mapped[datetime | None] = mapped_column(DateTime)
@@ -460,6 +624,7 @@ class Signalement(Base):
     traite_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     traite_le: Mapped[datetime | None] = mapped_column(DateTime)
     reponse: Mapped[str | None] = mapped_column(String(500))
+    action: Mapped[str | None] = mapped_column(String(40))  # suite donnée, voir app/libelles.py
 
 
 # --- Reporting et conservation (module F, 3.3) -------------------------------
@@ -481,6 +646,8 @@ class IndicateurMensuel(Base):
     tentatives: Mapped[int] = mapped_column(Integer, default=0)
     csat_favorables: Mapped[int] = mapped_column(Integer, default=0)
     csat_reponses: Mapped[int] = mapped_column(Integer, default=0)
+    # Ajouté en décembre 2026 : vide pour les mois agrégés avant, tant qu'ils n'ont pas été recalculés
+    dsat_defavorables: Mapped[int | None] = mapped_column(Integer)
     nps_promoteurs: Mapped[int] = mapped_column(Integer, default=0)
     nps_detracteurs: Mapped[int] = mapped_column(Integer, default=0)
     nps_reponses: Mapped[int] = mapped_column(Integer, default=0)
@@ -490,26 +657,48 @@ class IndicateurMensuel(Base):
     calcule_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
 
 
-class SuiviClient(Base):
-    """Client très insatisfait (note de 1, ou NPS de 0 à 3), remonté au gestionnaire pour action (F-06)."""
+class CauseOption(Base):
+    """Option de l'arborescence des causes d'insatisfaction : une arborescence par campagne et par indicateur
+    (DSAT, NPS, FCR), sur 5 niveaux de listes liées (le niveau 1 n'a pas de parent)."""
 
-    __tablename__ = "suivi_client"
+    __tablename__ = "cause_option"
     id: Mapped[int] = mapped_column(primary_key=True)
-    entree_id: Mapped[int] = mapped_column(ForeignKey("entree.id"), unique=True)
-    motif: Mapped[str] = mapped_column(String(255))
-    statut: Mapped[str] = mapped_column(String(20), default="ouvert", index=True)  # ouvert | traite
-    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
-    traite_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
-    traite_le: Mapped[datetime | None] = mapped_column(DateTime)
-    action: Mapped[str | None] = mapped_column(String(500))
+    campagne_id: Mapped[int] = mapped_column(ForeignKey("campagne.id"), index=True)
+    indicateur: Mapped[str] = mapped_column(String(10))  # DSAT | NPS | FCR
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("cause_option.id"), index=True)
+    niveau: Mapped[int] = mapped_column(Integer)  # 1 à 5
+    libelle: Mapped[str] = mapped_column(String(200))
+    ordre: Mapped[int] = mapped_column(Integer, default=0)
 
+
+class AnalyseCause(Base):
+    """Analyse de la cause d'un indicateur alarmant d'une entrée : une par entrée et par indicateur.
+    Les libellés choisis sont recopiés, pour qu'une modification de l'arborescence ne change pas l'analyse."""
+
+    __tablename__ = "analyse_cause"
+    __table_args__ = (UniqueConstraint("entree_id", "indicateur", name="uq_analyse_entree_indicateur"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entree_id: Mapped[int] = mapped_column(ForeignKey("entree.id"), index=True)
+    indicateur: Mapped[str] = mapped_column(String(10))  # DSAT | NPS | FCR
+    valeur: Mapped[str | None] = mapped_column(String(100))  # réponse du client au moment de l'analyse
+    niveau1: Mapped[str | None] = mapped_column(String(200))
+    niveau2: Mapped[str | None] = mapped_column(String(200))
+    niveau3: Mapped[str | None] = mapped_column(String(200))
+    niveau4: Mapped[str | None] = mapped_column(String(200))
+    niveau5: Mapped[str | None] = mapped_column(String(200))
+    commentaire: Mapped[str] = mapped_column(Text)
+    action: Mapped[str | None] = mapped_column(String(500))  # action menée auprès du client
+    auteur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+    modifie_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    modifie_le: Mapped[datetime | None] = mapped_column(DateTime)
 
 class Fichier(Base):
-    """Fichier produit par SONDOO et téléchargeable depuis l'outil : export de conservation ou rapport mensuel."""
+    """Fichier produit par SONDOO et téléchargeable depuis l'outil : export de conservation."""
 
     __tablename__ = "fichier"
     id: Mapped[int] = mapped_column(primary_key=True)
-    type: Mapped[str] = mapped_column(String(20), index=True)  # archive | rapport_mensuel | export
+    type: Mapped[str] = mapped_column(String(20), index=True)  # archive | export
     nom: Mapped[str] = mapped_column(String(255))
     chemin: Mapped[str] = mapped_column(String(500))
     taille: Mapped[int] = mapped_column(Integer, default=0)

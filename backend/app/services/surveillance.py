@@ -21,7 +21,7 @@ from ..models import (
 )
 from .audit import parametre
 from .file_appel import SERVABLES, dans_heures_appel
-from .selection import completude
+from . import modeles as mod
 
 CONTACT = ("sondee", "refus", "hors_cible")
 FINAUX_UTILES = tuple(s for s in STATUTS_FINAUX if s != "annulee")
@@ -30,10 +30,14 @@ FINAUX_UTILES = tuple(s for s in STATUTS_FINAUX if s != "annulee")
 # --- Contrôle des réponses ----------------------------------------------------------
 
 
-def apres_sondage(db: Session, e: Entree, t: Tentative, rng: random.Random | None = None) -> Controle | None:
-    """Met l'entrée sondée en relecture : questionnaire anormalement court, ou tirage de 5 % par agent (10.4)."""
-    raison = None
-    if t.signalee:
+def apres_sondage(db: Session, e: Entree, t: Tentative, rng: random.Random | None = None,
+                  raison_imposee: str | None = None) -> Controle | None:
+    """Met l'entrée sondée en relecture : incohérence justifiée par l'agent, questionnaire anormalement court,
+    ou tirage de 5 % par agent (10.4)."""
+    raison = raison_imposee
+    if raison:
+        pass
+    elif t.signalee:
         raison = "questionnaire_court"
     elif (rng or random).random() < float((parametre(db, "controle") or {}).get("taux_relecture", 0.05)):
         raison = "echantillon"
@@ -194,8 +198,12 @@ def calculer_alertes(db: Session, now: datetime | None = None) -> dict:
     # Données manquantes : rien de chargé pour la veille à 9 h
     if now.hour >= p.get("heure_donnees_manquantes", 9):
         hier = now.date() - timedelta(days=1)
-        for c in db.scalars(select(Campagne).where(Campagne.actif.is_(True), Campagne.type != "oe")):
-            if completude(db, c.type, hier):
+        for c in db.scalars(select(Campagne).where(Campagne.actif.is_(True))):
+            definition = mod.definition_ou_none(db, c)
+            # Les modèles à volume choisi (OE) ne se lancent pas chaque jour
+            if definition is None or not mod.capacites(definition)["preparation_auto"]:
+                continue
+            if mod.completude(db, definition, hier):
                 col.ajouter(f"donnees:{c.id}:{hier:%Y%m%d}", "donnees_manquantes",
                             f"Campagne {c.nom} : aucune donnée chargée pour la veille ({hier:%d/%m/%Y}).",
                             ["gestionnaire", "responsable"], niveau="danger")
@@ -220,12 +228,24 @@ def _enregistrer(db: Session, nouvelles: dict[str, dict], now: datetime) -> dict
 
 
 def alertes_pour(db: Session, u: Utilisateur) -> list[Alerte]:
-    """Les alertes destinées au rôle de l'utilisateur ; un superviseur ne voit que celles de son équipe."""
+    """Les alertes destinées au rôle de l'utilisateur, dans le périmètre de son site ; un superviseur ne voit que
+    celles de son équipe. Un site gestionnaire voit celles de ses lancements, même traités par un autre site."""
+    from .perimetre import agents_du_site, campagnes_visibles, lancements_visibles
+
     res = []
+    lancements = lancements_visibles(db, u)
+    campagnes = campagnes_visibles(db, u)
+    agents = agents_du_site(db, u) if u.role != "superviseur" else None
     for a in db.scalars(select(Alerte).where(Alerte.active.is_(True)).order_by(Alerte.niveau, Alerte.creee_le.desc())):
         if u.role != "admin" and u.role not in a.destinataires:
             continue
         if u.role == "superviseur" and a.equipe_id is not None and a.equipe_id != u.equipe_id:
+            continue
+        if lancements is not None and a.lancement_id is not None and a.lancement_id not in lancements:
+            continue
+        if agents is not None and a.agent_id is not None and a.lancement_id is None and a.agent_id not in agents:
+            continue
+        if campagnes is not None and a.cle.startswith("donnees:") and int(a.cle.split(":")[1]) not in campagnes:
             continue
         res.append(a)
     return res

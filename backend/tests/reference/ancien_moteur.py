@@ -1,6 +1,6 @@
-"""Sélection des tickets propre à chaque campagne (5.4), avant le nettoyage commun.
+"""Copie figée du moteur de sélection et de quotas d'avant les modèles de campagne (référence de non-régression).
 
-Chaque fonction renvoie la liste des tickets retenus, l'étape de l'entonnoir avec ses rejets, et les blocages.
+Ne pas modifier : sert à vérifier que les 5 modèles livrés reproduisent exactement l'ancien comportement.
 """
 import re
 from collections import Counter
@@ -10,8 +10,8 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..engine.quotas import ABANDON, AVEC_SORTIE, classer_svi
-from ..models import (
+from app.engine.quotas import ABANDON, AVEC_SORTIE, classer_svi
+from app.models import (
     SrcDimeloIntervention,
     SrcSviAppel,
     SrcTicketCloture,
@@ -246,3 +246,110 @@ def oe(db: Session, inst: dict, jour: date):
 
 SELECTIONS = {"froid": froid, "chaud": chaud, "svi": svi, "dimelo": dimelo, "oe": oe}
 BASES = (ABANDON, AVEC_SORTIE)
+
+
+# --- Quotas (copie de services/constitution.py) ---
+from app.engine import quotas as q
+@dataclass
+class ResultatQuotas:
+    lignes: list[q.LigneQuota]
+    capacite: int | None = None
+    blocages: list[str] = field(default_factory=list)
+    alertes: list[str] = field(default_factory=list)
+
+
+def _service_site(ligne: str) -> tuple[str, str]:
+    service, _, site = ligne.rpartition(" ")
+    return service, site
+
+
+def _quotas(type_campagne: str, inst: dict, candidats: list[dict]) -> ResultatQuotas:
+    dispo = Counter(c["ligne"] for c in candidats)
+    echantillons = {l["ligne"]: l["echantillon"] for l in inst["calculette"]}
+    pq = inst["parametres_quota"]
+    if type_campagne == "froid":
+        tout = {c["ligne"] for c in candidats if c["tout_prendre"]}
+        return ResultatQuotas(q.quotas_froid(echantillons, dispo, tout_prendre=tout))
+    if type_campagne == "dimelo":
+        # Pas de calculette : tous les clients éligibles (5.5)
+        return ResultatQuotas([q.LigneQuota(l, 0, n, n, tout_prendre=True) for l, n in sorted(dispo.items())])
+    if type_campagne == "oe":
+        volume = pq.get("volume_oe")
+        if not volume:
+            return ResultatQuotas([q.LigneQuota("OE", 0, dispo["OE"], 0)],
+                                  blocages=["Indiquez le volume du lancement OE (nombre de clients à tirer)."])
+        alertes = [f"Seulement {dispo['OE']} clients disponibles pour un volume de {volume}."] if dispo["OE"] < volume else []
+        return ResultatQuotas([q.LigneQuota("OE", 0, dispo["OE"], min(volume, dispo["OE"]))], alertes=alertes)
+    capacite = pq.get("capacite")
+    if not capacite:
+        return ResultatQuotas([q.LigneQuota(l, e, dispo[l], 0) for l, e in echantillons.items()],
+                              blocages=["La capacité journalière n'est pas renseignée dans les paramètres de quota."])
+    alertes = []
+    total = sum(dispo.values())
+    if total < capacite:
+        alertes.append(f"Seulement {total} clients disponibles pour une capacité de {capacite} : la base les prend tous.")
+        capacite = total
+    try:
+        if type_campagne == "chaud":
+            ech = {_service_site(l): e for l, e in echantillons.items()}
+            eff = {_service_site(l): dispo[l] for l in echantillons}
+            # Un échantillon supérieur au disponible est d'abord ramené au disponible
+            ech_dispo = {k: min(e, eff[k]) for k, e in ech.items()}
+            lignes = q.quotas_chaud(ech_dispo, eff, capacite, disponibles=eff)
+            for l in lignes:
+                l.echantillon = ech[_service_site(l.ligne)]
+        else:
+            ech_dispo = {s: min(e, dispo[s]) for s, e in echantillons.items()}
+            lignes = quotas_svi(ech_dispo, {s: dispo[s] for s in echantillons}, dispo[q.ABANDON], dispo[q.AVEC_SORTIE],
+                                  capacite, pq.get("plancher_abandon") or 0, pq.get("plancher_avec_sortie") or 0)
+            for l in lignes:
+                l.echantillon = echantillons.get(l.ligne, 0)
+    except q.ErreurQuota as e:
+        return ResultatQuotas([q.LigneQuota(l, ech_, dispo[l], 0) for l, ech_ in echantillons.items()], capacite,
+                              blocages=[str(e)], alertes=alertes)
+    manque = capacite - sum(l.quota_calcule for l in lignes)
+    if manque > 0:
+        alertes.append(f"{manque} clients n'ont pas pu être placés faute de stock : ajustez la grille.")
+    return ResultatQuotas(lignes, capacite, alertes=alertes)
+
+
+
+# --- Ancien calcul SVI (copie figée de engine/quotas.py) ---
+import math
+from app.engine.quotas import ABANDON, AVEC_SORTIE, ErreurQuota, LigneQuota, plafonner, plus_forts_restes
+
+def quotas_svi(echantillons: dict[str, int], effectifs_globale: dict[str, int], effectif_abandon: int,
+               effectif_avec_sortie: int, capacite: int, plancher_abandon: int,
+               plancher_avec_sortie: int) -> list[LigneQuota]:
+    """Réserve ABANDON et AVEC SORTIE (avec plancher), puis répartit le reste entre les services GLOBALE."""
+    total_e = sum(echantillons.values())
+    reste = capacite - total_e
+    if reste < 0:
+        raise ErreurQuota(f"La capacité ({capacite}) ne couvre pas les échantillons ({total_e}).")
+    total_brut = sum(effectifs_globale.values()) + effectif_abandon + effectif_avec_sortie
+    p_ab = effectif_abandon / total_brut if total_brut else 0.0
+    p_as = effectif_avec_sortie / total_brut if total_brut else 0.0
+    q_ab = max(reste * p_ab, plancher_abandon)
+    q_as = max(reste * p_as, plancher_avec_sortie)
+    q_ab_i, q_as_i = int(math.floor(q_ab + 0.5)), int(math.floor(q_as + 0.5))
+    reste_globale = reste - q_ab_i - q_as_i
+    total_globale = sum(effectifs_globale.values())
+    reels = {}
+    for s, e in echantillons.items():
+        p_s = effectifs_globale.get(s, 0) / total_globale if total_globale else 0.0
+        reels[s] = e + reste_globale * p_s
+    services = plus_forts_restes(reels, capacite - q_ab_i - q_as_i)
+    quotas = {ABANDON: q_ab_i, AVEC_SORTIE: q_as_i, **services}
+    dispo = {ABANDON: effectif_abandon, AVEC_SORTIE: effectif_avec_sortie, **effectifs_globale}
+    poids = {s: float(effectifs_globale.get(s, 0)) for s in echantillons}
+    quotas = plafonner(quotas, dispo, poids=poids, fixes={ABANDON, AVEC_SORTIE})
+    lignes = [
+        LigneQuota(ABANDON, 0, effectif_abandon, quotas[ABANDON], detail={"part_brut": p_ab}),
+        LigneQuota(AVEC_SORTIE, 0, effectif_avec_sortie, quotas[AVEC_SORTIE], detail={"part_brut": p_as}),
+    ]
+    for s, e in echantillons.items():
+        lignes.append(LigneQuota(s, e, effectifs_globale.get(s, 0), quotas[s],
+                                 detail={"part_brut": effectifs_globale.get(s, 0) / total_globale if total_globale else 0}))
+    return lignes
+
+

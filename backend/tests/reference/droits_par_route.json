@@ -1,0 +1,614 @@
+{
+ "DELETE /api/admin/parametres/{cle}": [
+  "admin"
+ ],
+ "DELETE /api/modeles/versions/{vid}": [
+  "admin",
+  "responsable"
+ ],
+ "DELETE /api/referentiels/bibliotheque/{qid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "DELETE /api/referentiels/echelles/{eid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "DELETE /api/referentiels/listes/{lid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "GET /api/admin/deja-sonde": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "GET /api/admin/equipes": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/admin/journal": [
+  "admin",
+  "responsable"
+ ],
+ "GET /api/admin/parametres": [
+  "admin"
+ ],
+ "GET /api/admin/permanents": [
+  "admin"
+ ],
+ "GET /api/admin/utilisateurs": [
+  "admin",
+  "superviseur"
+ ],
+ "GET /api/agent/compteur": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "GET /api/agent/contexte": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "GET /api/agent/courante": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "GET /api/agent/portefeuille": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "GET /api/agent/rappels": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "GET /api/auth/moi": "connecte",
+ "GET /api/campagnes": "connecte",
+ "GET /api/campagnes/{cid}": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/campagnes/{cid}/calculette": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/campagnes/{cid}/correspondances": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/campagnes/{cid}/historique": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/campagnes/{cid}/questionnaires": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/conservation/apercu": [
+  "admin",
+  "responsable"
+ ],
+ "GET /api/conservation/historique": [
+  "admin",
+  "responsable"
+ ],
+ "GET /api/lancements": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/lancements/entrees/{eid}": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/lancements/{lid}": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/lancements/{lid}/avancement": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/lancements/{lid}/entrees": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/modeles": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/modeles/catalogue": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/modeles/versions/{vid}/verifier": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/modeles/{mid}": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/referentiels/bibliotheque": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/referentiels/echelles": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/referentiels/listes": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/referentiels/listes/{lid}": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/axes": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/copc": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/dimension": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/export": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/fichiers/{fid}": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/productivite": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/serie": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/synthese": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/reporting/verbatims": [
+  "admin",
+  "agent",
+  "gestionnaire",
+  "lecteur",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/sources/correspondances/{type_source}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "GET /api/sources/lots": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "GET /api/sources/types": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "GET /api/sources/volumes": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "GET /api/supervision/alertes": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/supervision/controles": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/supervision/equipe": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/supervision/lancements-ouverts": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/supervision/portefeuilles": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "GET /api/supervision/signalements": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "PATCH /api/lancements/{lid}": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "POST /api/admin/deja-sonde/import": [
+  "admin"
+ ],
+ "POST /api/admin/equipes": [
+  "admin"
+ ],
+ "POST /api/admin/permanents": [
+  "admin"
+ ],
+ "POST /api/admin/permanents/import": [
+  "admin"
+ ],
+ "POST /api/admin/permanents/{pid}/retirer": [
+  "admin"
+ ],
+ "POST /api/admin/permanents/{pid}/valider": [
+  "admin"
+ ],
+ "POST /api/admin/utilisateurs": [
+  "admin"
+ ],
+ "POST /api/admin/utilisateurs/{uid}/deverrouiller": [
+  "admin"
+ ],
+ "POST /api/agent/entrees/{eid}/issue": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "POST /api/agent/entrees/{eid}/j-appelle": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "POST /api/agent/entrees/{eid}/liberer": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "POST /api/agent/entrees/{eid}/prendre": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "POST /api/agent/entrees/{eid}/signaler": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "POST /api/agent/statut": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "POST /api/agent/suivant": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "POST /api/auth/activite": "connecte",
+ "POST /api/auth/connexion": "connecte",
+ "POST /api/auth/deconnexion": "connecte",
+ "POST /api/auth/mot-de-passe": "connecte",
+ "POST /api/auth/rafraichir": "connecte",
+ "POST /api/campagnes": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/campagnes/{cid}/questionnaires": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/campagnes/{cid}/questionnaires/versions/{vid}/archiver": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/campagnes/{cid}/questionnaires/versions/{vid}/publier": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/campagnes/{cid}/questionnaires/{qid}/brouillon": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/campagnes/{cid}/questionnaires/{qid}/dupliquer": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/conservation/exporter": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/lancements": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/lancements/{lid}/annuler": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/lancements/{lid}/rejouer": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/lancements/{lid}/valider": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/modeles": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/modeles/apercu": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "POST /api/modeles/versions/{vid}/publier": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/modeles/{mid}/brouillon": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/referentiels/bibliotheque": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/referentiels/echelles": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/referentiels/listes": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/sources/scruter": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/sources/televerser": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "POST /api/sources/types": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/sources/types/analyser": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/sources/types/{code}/activation": [
+  "admin",
+  "responsable"
+ ],
+ "POST /api/supervision/agents/{aid}/reaffecter": [
+  "admin",
+  "superviseur"
+ ],
+ "POST /api/supervision/alertes/recalculer": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "POST /api/supervision/contre-appels": [
+  "admin",
+  "superviseur"
+ ],
+ "POST /api/supervision/controles/{cid}": [
+  "admin",
+  "gestionnaire",
+  "responsable",
+  "superviseur"
+ ],
+ "POST /api/supervision/entrees/{eid}/affecter": [
+  "admin",
+  "superviseur"
+ ],
+ "POST /api/supervision/entrees/{eid}/relire": [
+  "admin",
+  "superviseur"
+ ],
+ "POST /api/supervision/portefeuille": [
+  "admin",
+  "superviseur"
+ ],
+ "POST /api/supervision/portefeuille/retirer": [
+  "admin",
+  "superviseur"
+ ],
+ "POST /api/supervision/signalements/{sid}/traiter": [
+  "admin",
+  "superviseur"
+ ],
+ "PUT /api/admin/equipes/{eid}": [
+  "admin"
+ ],
+ "PUT /api/admin/parametres/{cle}": [
+  "admin"
+ ],
+ "PUT /api/admin/utilisateurs/{uid}": [
+  "admin"
+ ],
+ "PUT /api/agent/entrees/{eid}/reponses": [
+  "admin",
+  "agent",
+  "superviseur"
+ ],
+ "PUT /api/campagnes/{cid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/campagnes/{cid}/calculette": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/campagnes/{cid}/correspondances": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/campagnes/{cid}/parametres-quota": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/campagnes/{cid}/questionnaires/versions/{vid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/campagnes/{cid}/questionnaires/{qid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/lancements/{lid}/quotas/{qid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/modeles/versions/{vid}": [
+  "admin",
+  "responsable"
+ ],
+ "PUT /api/modeles/{mid}": [
+  "admin",
+  "responsable"
+ ],
+ "PUT /api/referentiels/echelles/{eid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/referentiels/listes/{lid}": [
+  "admin",
+  "gestionnaire",
+  "responsable"
+ ],
+ "PUT /api/sources/correspondances/{type_source}": [
+  "admin",
+  "responsable"
+ ],
+ "PUT /api/sources/types/{code}": [
+  "admin",
+  "responsable"
+ ],
+ "PUT /api/supervision/entrees/{eid}/reponses/{question}": [
+  "admin",
+  "superviseur"
+ ]
+}

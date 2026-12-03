@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     admin_login: str = "admin"
     admin_mot_de_passe: str = "Admin123!"
     donnees_demo: bool = True
-
+ 
 
 @lru_cache
 def get_settings() -> Settings:

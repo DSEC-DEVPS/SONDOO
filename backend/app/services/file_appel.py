@@ -4,12 +4,13 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from ..engine.questionnaire import questions_manquantes
+from ..engine.questionnaire import questions_manquantes, violations
 from ..models import (
     ISSUES,
     ISSUES_SANS_CONTACT,
     STATUTS_FINAUX,
     Campagne,
+    JustificationCoherence,
     DejaSonde,
     Entree,
     Lancement,
@@ -21,6 +22,7 @@ from ..models import (
     Tentative,
     Utilisateur,
 )
+from .perimetre import lancements_servis
 from .audit import journaliser, parametre
 
 SERVABLES = ("disponible", "a_rappeler", "non_joint")
@@ -57,10 +59,13 @@ def servir_suivant(db: Session, agent: Utilisateur, now: datetime | None = None)
     actuelle = entree_en_cours(db, agent)
     if actuelle:
         return actuelle
-    lancements = db.execute(select(Lancement.id, Campagne).join(Campagne, Campagne.id == Lancement.campagne_id)
+    lancements = db.execute(select(Lancement, Campagne).join(Campagne, Campagne.id == Lancement.campagne_id)
                             .where(Lancement.statut == "valide", Lancement.en_pause.is_(False))).all()
     autorisees = set(agent.campagnes_autorisees or [])
-    ids = [lid for lid, c in lancements if (not autorisees or c.id in autorisees) and dans_heures_appel(c, now)]
+    # Seulement les lancements traités par le site de l'agent (et par son équipe si des équipes sont retenues)
+    servis = {l.id for l in lancements_servis(db, agent, [l for l, _ in lancements])}
+    ids = [l.id for l, c in lancements
+           if l.id in servis and (not autorisees or c.id in autorisees) and dans_heures_appel(c, now)]
     if not ids:
         return None
     reserve_rappel = timedelta(minutes=int(parametre(db, "rappel_reserve_min") or 15))
@@ -76,6 +81,8 @@ def servir_suivant(db: Session, agent: Utilisateur, now: datetime | None = None)
             Entree.statut.in_(SERVABLES),
             or_(Entree.prochaine_tentative_a.is_(None), Entree.prochaine_tentative_a <= now),
             or_(Entree.attribuee_a.is_(None), Entree.attribuee_a == agent.id),
+            # Lot d'équipe (distribution) : seulement les entrées de son équipe
+            or_(Entree.equipe_id.is_(None), Entree.equipe_id == agent.equipe_id),
             or_(Entree.rappel_agent_id.is_(None), Entree.rappel_agent_id == agent.id,
                 Entree.rappel_a <= now - reserve_rappel),
         )
@@ -150,12 +157,16 @@ def sauvegarder(db: Session, e: Entree, agent: Utilisateur, reponses: dict, dern
         valeur = rep.get("valeur") if isinstance(rep, dict) else rep
         commentaire = rep.get("commentaire") if isinstance(rep, dict) else None
         precision = (rep.get("precision") or None) if isinstance(rep, dict) else None
+        choix = rep.get("commentaires_choix") if isinstance(rep, dict) else None
+        choix = {str(k): v.strip() for k, v in (choix or {}).items() if isinstance(v, str) and v.strip()} or None \
+            if isinstance(choix, dict) else None
         r = existantes.get(code)
         if r is None:
             db.add(Reponse(entree_id=e.id, question=code, valeur=valeur, commentaire=commentaire, precision=precision,
-                           saisie_par=agent.id))
+                           commentaires_choix=choix, saisie_par=agent.id))
         else:
             r.valeur, r.commentaire, r.precision, r.saisie_le = valeur, commentaire, precision, datetime.now()
+            r.commentaires_choix = choix
     if derniere_question:
         e.derniere_question = derniere_question
     if contexte is not None:
@@ -165,7 +176,8 @@ def sauvegarder(db: Session, e: Entree, agent: Utilisateur, reponses: dict, dern
 
 
 def reponses_dict(db: Session, entree_id: int) -> dict:
-    return {r.question: {"valeur": r.valeur, "commentaire": r.commentaire, "precision": r.precision}
+    return {r.question: {"valeur": r.valeur, "commentaire": r.commentaire, "precision": r.precision,
+                         "commentaires_choix": r.commentaires_choix or {}}
             for r in db.scalars(select(Reponse).where(Reponse.entree_id == entree_id))}
 
 
@@ -194,7 +206,8 @@ def _finaliser(db: Session, e: Entree, statut: str, now: datetime, agent_id: int
 
 
 def enregistrer_issue(db: Session, e: Entree, agent: Utilisateur, issue: str, rappel_a: datetime | None = None,
-                      note: str | None = None, rappel_par_moi: bool = False, now: datetime | None = None) -> str:
+                      note: str | None = None, rappel_par_moi: bool = False, now: datetime | None = None,
+                      justifications: dict | None = None) -> str:
     now = now or datetime.now()
     if issue not in ISSUES:
         raise ErreurFile(f"Issue inconnue : {issue}")
@@ -206,9 +219,20 @@ def enregistrer_issue(db: Session, e: Entree, agent: Utilisateur, issue: str, ra
     campagne = db.get(Campagne, lancement.campagne_id)
     if issue == "sonde":
         version = db.get(QuestionnaireVersion, e.questionnaire_version_id)
-        manquantes = questions_manquantes(version.definition, reponses_dict(db, e.id)) if version else []
+        reponses = reponses_dict(db, e.id)
+        manquantes = questions_manquantes(version.definition, reponses) if version else []
         if manquantes:
             raise ErreurFile("Questions obligatoires sans réponse : " + ", ".join(manquantes))
+        # Règles de cohérence : vérifiées de nouveau ici, quoi que le poste ait affiché
+        incoherences = violations(version.definition, reponses, final=True) if version else []
+        bloquantes = [v for v in incoherences if v["niveau"] == "bloquante"]
+        if bloquantes:
+            raise ErreurFile("Réponses incohérentes : " + " ; ".join(v["message"].get("fr") or v["code"] for v in bloquantes))
+        justifications = {k: v.strip() for k, v in (justifications or {}).items() if isinstance(v, str)}
+        a_justifier = [v for v in incoherences if v["niveau"] == "avertissement"]
+        sans = [v["code"] for v in a_justifier if len(justifications.get(v["code"], "")) < 5]
+        if sans:
+            raise ErreurFile("Justifiez les réponses signalées comme incohérentes (règles " + ", ".join(sans) + ").")
     if issue == "a_rappeler" and (rappel_a is None or rappel_a <= now):
         raise ErreurFile("Indiquez une date et une heure de rappel dans le futur.")
 
@@ -221,12 +245,14 @@ def enregistrer_issue(db: Session, e: Entree, agent: Utilisateur, issue: str, ra
         t.signalee, t.motif_signalement = True, f"issue trop rapide ({int(duree)} s)"
 
     if issue == "sonde":
-        from .reporting import verifier_insatisfaction
         from .surveillance import apres_sondage  # imports locaux : ces modules dépendent de celui-ci
 
         _finaliser(db, e, "sondee", now, agent.id)
-        apres_sondage(db, e, t)
-        verifier_insatisfaction(db, e)
+        for v in a_justifier:
+            db.add(JustificationCoherence(entree_id=e.id, tentative_id=t.id, regle=v["code"], libelle=v["libelle"][:255],
+                                          message=(v["message"].get("fr") or "")[:500], questions=v["questions"],
+                                          justification=justifications[v["code"]], agent_id=agent.id))
+        apres_sondage(db, e, t, raison_imposee="incoherence" if a_justifier else None)
     elif issue == "refus":
         _finaliser(db, e, "refus", now, agent.id)
     elif issue == "faux_numero":

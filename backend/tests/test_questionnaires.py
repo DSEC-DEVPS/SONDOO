@@ -4,7 +4,9 @@ from sqlalchemy import select
 from app.engine.questionnaire import AUTRE, questions_manquantes, questions_visibles, valider_definition
 from app.models import Campagne, Questionnaire, QuestionnaireVersion
 from app.seed_questionnaires import CHAUD, DIMELO, QUESTIONNAIRES, _svi
-from app.services.constitution import base_de_ligne, version_publiee
+from app.engine.pipeline import base_de_ligne
+from app.modeles_systeme import FROID, SVI
+from app.services.constitution import version_publiee
 
 from .conftest import connecter
 
@@ -47,9 +49,10 @@ def test_autre_exige_une_precision():
 
 
 def test_base_svi():
-    assert base_de_ligne("svi", "ABANDON") == "ABANDON"
-    assert base_de_ligne("svi", "7400") == "GLOBALE"
-    assert base_de_ligne("froid", "EXPERT_N3") is None
+    # La base d'une ligne vient du modèle de la campagne (SVI : ABANDON, AVEC SORTIE, GLOBALE ; froid : aucune)
+    assert base_de_ligne(SVI, "ABANDON") == "ABANDON"
+    assert base_de_ligne(SVI, "7400") == "GLOBALE"
+    assert base_de_ligne(FROID, "EXPERT_N3") is None
 
 
 def test_version_par_base(client, db):
@@ -64,12 +67,16 @@ def test_cycle_de_vie_et_droits(client, db):
     r = connecter(client, "responsable")
     chaud = db.scalar(select(Campagne).where(Campagne.type == "chaud"))
     qst = client.get(f"/api/campagnes/{chaud.id}/questionnaires", headers=g).json()[0]
-    publiee = qst["versions"][0]
+    publiee = next(v for v in qst["versions"] if v["statut"] == "publie")
+    # Les règles d'exemple sont proposées dans un brouillon (v2), jamais publiées d'office
+    propose = next(v for v in qst["versions"] if v["statut"] == "brouillon")
+    assert propose["numero"] == 2 and all(r["a_valider_metier"] for r in propose["definition"]["regles"])
+    assert not publiee["definition"].get("regles")
     # Une version publiée ne peut plus être modifiée
     assert client.put(f"/api/campagnes/{chaud.id}/questionnaires/versions/{publiee['id']}", headers=g,
                       json={"definition": CHAUD}).status_code == 409
     brouillon = client.post(f"/api/campagnes/{chaud.id}/questionnaires/{qst['id']}/brouillon", headers=g).json()
-    assert brouillon["numero"] == 2 and brouillon["statut"] == "brouillon"
+    assert brouillon["id"] == propose["id"]  # le brouillon en cours est repris
     d = brouillon["definition"]
     d["sections"][0]["questions"].append({"code": "Q9", "type": "texte", "texte": {"fr": "Autre chose ?"}})
     assert client.put(f"/api/campagnes/{chaud.id}/questionnaires/versions/{brouillon['id']}", headers=g,
@@ -99,7 +106,7 @@ def test_duplication_independante(client, db):
     copies = client.get(f"/api/campagnes/{froid.id}/questionnaires", headers=g).json()
     copie = next(q for q in copies if q["nom"] == "Copie test")
     assert copie["versions"][0]["statut"] == "brouillon"
-    assert copie["versions"][0]["definition"] == qst["versions"][0]["definition"]
+    assert copie["versions"][0]["definition"] == next(v for v in qst["versions"] if v["statut"] == "publie")["definition"]
     # Au SVI, la base est obligatoire
     svi = db.scalar(select(Campagne).where(Campagne.type == "svi"))
     assert client.post(f"/api/campagnes/{svi.id}/questionnaires", headers=g, json={"nom": "x"}).status_code == 400

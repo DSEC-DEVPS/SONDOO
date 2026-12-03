@@ -5,18 +5,28 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
+from .droits import CODES, FAMILLES, LIBELLES_FAMILLES, defauts
+from .modeles_systeme import MODELES_SYSTEME, SOURCES_SYSTEME
 from .models import (
     CalculetteLigne,
     Campagne,
     CorrespondanceLigne,
     Equipe,
+    Lancement,
+    ModeleCampagne,
+    ModeleVersion,
+    ParametreGlobal,
     ParametreQuota,
+    Profil,
+    ProfilPermission,
+    Site,
     Questionnaire,
     QuestionnaireVersion,
+    TypeSource,
     Utilisateur,
 )
 from .security import hacher
-from .seed_questionnaires import completer
+from .seed_questionnaires import completer, proposer_regles_exemple
 
 CALCULETTE_FROID = [
     # KCRP, volume à sonder, volume réel, volume journalier, volume mensuel majoré, volume journalier majoré
@@ -120,7 +130,94 @@ def initialiser(db: Session) -> None:
     if not db.scalar(select(Utilisateur).limit(1)):
         _socle(db, s)
     admin = db.scalar(select(Utilisateur).where(Utilisateur.role == "admin").limit(1))
+    assurer_catalogue(db)
     completer(db, admin.id if admin else None)
+    assurer_modeles(db, admin.id if admin else None)
+    assurer_droits(db)
+    assurer_sites(db)
+    proposer_regles_exemple(db)
+
+
+def assurer_droits(db: Session) -> None:
+    """Profils système et leurs permissions par défaut.
+
+    Une permission apparue avec une nouvelle version est donnée une fois aux profils système qui l'ont par défaut ;
+    ensuite, la matrice fait foi (un retrait fait dans l'écran n'est jamais annulé au démarrage).
+    """
+    existants = {p.code for p in db.scalars(select(Profil))}
+    for f in FAMILLES:
+        if f not in existants:
+            db.add(Profil(code=f, libelle=LIBELLES_FAMILLES[f], famille=f, systeme=True))
+    db.flush()
+    p = db.get(ParametreGlobal, "_permissions_connues")
+    # Aucune permission enregistrée (installation neuve, ou tables recréées) : tout est à donner
+    connues = set(p.valeur) if p and db.scalar(select(ProfilPermission).limit(1)) else set()
+    nouvelles = [c for c in CODES if c not in connues]
+    if nouvelles:
+        accordees = {(x.profil, x.permission) for x in db.scalars(select(ProfilPermission))}
+        for f in FAMILLES:
+            for c in nouvelles:
+                if c in defauts(f) and (f, c) not in accordees:
+                    db.add(ProfilPermission(profil=f, permission=c))
+        if p is None:
+            db.add(ParametreGlobal(cle="_permissions_connues", valeur=sorted(CODES)))
+        else:
+            p.valeur = sorted(connues | set(CODES))
+    for u in db.scalars(select(Utilisateur).where(Utilisateur.profil.is_(None))):
+        u.profil = u.role
+    # Une fois : numéros en clair pour tous les profils, écrans et exports (décision métier de novembre 2026).
+    # Les dérogations « refuser » posées sur un compte restent appliquées.
+    if db.get(ParametreGlobal, "_numeros_en_clair_pour_tous") is None:
+        db.flush()
+        accordees = {(x.profil, x.permission) for x in db.scalars(select(ProfilPermission))}
+        for prof in db.scalars(select(Profil)):
+            if (prof.code, "reporting.voir_numeros") not in accordees:
+                db.add(ProfilPermission(profil=prof.code, permission="reporting.voir_numeros"))
+        db.add(ParametreGlobal(cle="_numeros_en_clair_pour_tous", valeur=True))
+    db.commit()
+
+
+def assurer_sites(db: Session) -> None:
+    """Un site « Siège » à vision globale, exécutant par défaut, auquel tout ce qui n'a pas de site est rattaché."""
+    siege = db.scalar(select(Site).order_by(Site.id).limit(1))
+    if siege is None:
+        siege = Site(nom="Siège", vision_globale=True, executant_defaut=True)
+        db.add(siege)
+        db.flush()
+    for modele in (Utilisateur, Equipe, Campagne):
+        for x in db.scalars(select(modele).where(modele.site_id.is_(None))):
+            x.site_id = siege.id
+    for l in db.scalars(select(Lancement).where(Lancement.site_executant_id.is_(None))):
+        l.site_executant_id = siege.id
+    db.commit()
+
+
+def assurer_catalogue(db: Session) -> None:
+    """Sources du système dans le catalogue (sans toucher aux libellés modifiés dans l'écran de paramétrage)."""
+    connus = set(db.scalars(select(TypeSource.code)))
+    for src in SOURCES_SYSTEME:
+        if src["code"] not in connus:
+            db.add(TypeSource(systeme=True, actif=True, **src))
+    db.commit()
+
+
+def assurer_modeles(db: Session, auteur: int | None) -> None:
+    """Modèles livrés (version 1 publiée), puis rattachement des campagnes existantes à leur modèle d'origine."""
+    par_code = {m.code: m for m in db.scalars(select(ModeleCampagne))}
+    for m in MODELES_SYSTEME:
+        if m["code"] in par_code:
+            continue
+        modele = ModeleCampagne(code=m["code"], nom=m["nom"], description=m["description"], systeme=True, cree_par=auteur)
+        db.add(modele)
+        db.flush()
+        db.add(ModeleVersion(modele_id=modele.id, numero=1, statut="publie", definition=m["definition"],
+                             commentaire="Version livrée avec SONDOO", cree_par=auteur, publiee_par=auteur,
+                             publiee_le=datetime.now()))
+        par_code[m["code"]] = modele
+    for c in db.scalars(select(Campagne).where(Campagne.modele_id.is_(None))):
+        if c.type in par_code:
+            c.modele_id = par_code[c.type].id
+    db.commit()
 
 
 def _socle(db: Session, s) -> None:

@@ -4,9 +4,10 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
+from ..engine import pipeline as pl
 from ..engine import quotas as q
 from ..models import (
     STATUTS_FINAUX,
@@ -22,10 +23,9 @@ from ..models import (
     Questionnaire,
     QuestionnaireVersion,
     Quota,
-    SrcTicketCloture,
 )
+from . import modeles as mod
 from .audit import journaliser
-from .selection import SELECTIONS, Retenu, completude
 
 
 class ErreurLancement(Exception):
@@ -45,14 +45,12 @@ def numeros_exclus(db: Session, campagne: Campagne, jour: date, delai: int) -> t
     return deja, permanents
 
 
-BASES_SVI = ("ABANDON", "AVEC SORTIE")
-
-
-def base_de_ligne(type_campagne: str, ligne: str) -> str | None:
-    """Base d'une ligne de quota (B-09) : ABANDON, AVEC SORTIE ou GLOBALE pour le SVI, aucune ailleurs."""
-    if type_campagne != "svi":
-        return None
-    return ligne if ligne in BASES_SVI else "GLOBALE"
+def definition_lancement(db: Session, lancement: Lancement) -> dict:
+    """Définition du modèle figée au calcul ; à défaut (lancement d'avant les modèles), celle de la campagne."""
+    d = ((lancement.instantane or {}).get("modele") or {}).get("definition")
+    if d:
+        return d
+    return mod.definition_campagne(db, lancement.campagne)[0]
 
 
 def version_publiee(db: Session, campagne_id: int, base: str | None = None) -> QuestionnaireVersion | None:
@@ -72,9 +70,24 @@ def calculette(db: Session, campagne_id: int) -> list[CalculetteLigne]:
                            .order_by(CalculetteLigne.ordre, CalculetteLigne.id)))
 
 
-def _instantane(db: Session, campagne: Campagne) -> dict:
+def _planchers(pq: ParametreQuota | None) -> dict[str, int]:
+    """Planchers par ligne ; les deux colonnes d'origine du SVI restent lues si la ligne n'a pas de valeur."""
+    if pq is None:
+        return {}
+    res = {}
+    if pq.plancher_abandon is not None:
+        res[q.ABANDON] = pq.plancher_abandon
+    if pq.plancher_avec_sortie is not None:
+        res[q.AVEC_SORTIE] = pq.plancher_avec_sortie
+    res.update({k: v for k, v in (pq.planchers or {}).items() if v is not None})
+    return res
+
+
+def _instantane(db: Session, campagne: Campagne, definition: dict, version) -> dict:
     pq = db.get(ParametreQuota, campagne.id)
     return {
+        "modele": {"id": version.modele_id, "version_id": version.id, "numero": version.numero, "definition": definition},
+        "reglages": mod.reglages(campagne, definition),
         "delai_exclusion_jours": campagne.delai_exclusion_jours,
         "calculette": [
             {"ligne": l.ligne, "volume_a_sonder": l.volume_a_sonder, "volume_reel": l.volume_reel,
@@ -84,7 +97,7 @@ def _instantane(db: Session, campagne: Campagne) -> dict:
         ],
         "parametres_quota": {"capacite": pq.capacite if pq else None, "plancher_abandon": pq.plancher_abandon if pq else None,
                              "plancher_avec_sortie": pq.plancher_avec_sortie if pq else None,
-                             "volume_oe": pq.volume_oe if pq else None},
+                             "volume_oe": pq.volume_oe if pq else None, "planchers": _planchers(pq)},
         "correspondances": [
             {"origine": c.origine, "valeur_source": c.valeur_source, "action": c.action, "ligne": c.ligne}
             for c in db.scalars(select(CorrespondanceLigne).where(CorrespondanceLigne.campagne_id == campagne.id))
@@ -96,7 +109,7 @@ def _instantane(db: Session, campagne: Campagne) -> dict:
     }
 
 
-def _nettoyer(db: Session, campagne: Campagne, inst: dict, retenus: list[Retenu], entonnoir: list) -> list[dict]:
+def _nettoyer(db: Session, campagne: Campagne, inst: dict, retenus: list[pl.Retenu], entonnoir: list) -> list[dict]:
     """5.1 à 5.3, communs à toutes les campagnes : numéros valides, dédoublonnage, DEJA SONDE, PERMANENT."""
     valides = []
     motifs_num: Counter = Counter()
@@ -106,8 +119,8 @@ def _nettoyer(db: Session, campagne: Campagne, inst: dict, retenus: list[Retenu]
         else:
             motifs_num[r.motif_rejet or "numéro absent"] += 1
     entonnoir.append({"etape": "Numéros valides", "lignes": len(valides), "rejets": dict(motifs_num)})
-    # 5.2 : un client par clé (le numéro, ou le numéro par canal pour Dimelo) ; on garde le ticket le plus récent
-    par_cle: dict[str, Retenu] = {}
+    # 5.2 : un client par clé (le numéro, ou le numéro par source selon le modèle) ; on garde le ticket le plus récent
+    par_cle: dict[str, pl.Retenu] = {}
     for r in valides:
         cle = r.cle or r.numero
         actuel = par_cle.get(cle)
@@ -139,23 +152,37 @@ def _service_site(ligne: str) -> tuple[str, str]:
     return service, site
 
 
-def _quotas(type_campagne: str, inst: dict, candidats: list[dict]) -> ResultatQuotas:
+def _quotas(definition: dict, inst: dict, candidats: list[dict]) -> ResultatQuotas:
+    """Dimensionnement (5.5 à 5.9) selon la stratégie du modèle."""
     dispo = Counter(c["ligne"] for c in candidats)
     echantillons = {l["ligne"]: l["echantillon"] for l in inst["calculette"]}
     pq = inst["parametres_quota"]
-    if type_campagne == "froid":
+    dim = definition.get("dimensionnement") or {}
+    strategie = dim.get("strategie")
+    if strategie == "echantillon":
         tout = {c["ligne"] for c in candidats if c["tout_prendre"]}
         return ResultatQuotas(q.quotas_froid(echantillons, dispo, tout_prendre=tout))
-    if type_campagne == "dimelo":
+    if strategie == "tous":
         # Pas de calculette : tous les clients éligibles (5.5)
         return ResultatQuotas([q.LigneQuota(l, 0, n, n, tout_prendre=True) for l, n in sorted(dispo.items())])
-    if type_campagne == "oe":
+    if strategie == "volume":
+        fixes = pl.lignes_fixes(definition.get("decoupage") or {})
+        lignes = fixes + [l for l in sorted(dispo) if l not in fixes]
         volume = pq.get("volume_oe")
         if not volume:
-            return ResultatQuotas([q.LigneQuota("OE", 0, dispo["OE"], 0)],
-                                  blocages=["Indiquez le volume du lancement OE (nombre de clients à tirer)."])
-        alertes = [f"Seulement {dispo['OE']} clients disponibles pour un volume de {volume}."] if dispo["OE"] < volume else []
-        return ResultatQuotas([q.LigneQuota("OE", 0, dispo["OE"], min(volume, dispo["OE"]))], alertes=alertes)
+            return ResultatQuotas([q.LigneQuota(l, 0, dispo[l], 0) for l in lignes],
+                                  blocages=["Indiquez le volume du lancement (nombre de clients à tirer)."])
+        total = sum(dispo[l] for l in lignes)
+        alertes = [f"Seulement {total} clients disponibles pour un volume de {volume}."] if total < volume else []
+        if len(lignes) == 1:
+            parts = {lignes[0]: min(volume, dispo[lignes[0]])}
+        else:
+            cible = min(volume, total)
+            parts = q.plafonner(q.plus_forts_restes({l: cible * dispo[l] / total if total else 0.0 for l in lignes}, cible),
+                                dict(dispo), poids={l: float(dispo[l]) for l in lignes})
+        return ResultatQuotas([q.LigneQuota(l, 0, dispo[l], parts.get(l, 0)) for l in lignes], alertes=alertes)
+    if strategie not in mod.AVEC_CAPACITE:
+        return ResultatQuotas([], blocages=[f"Stratégie de dimensionnement inconnue : {strategie}."])
     capacite = pq.get("capacite")
     if not capacite:
         return ResultatQuotas([q.LigneQuota(l, e, dispo[l], 0) for l, e in echantillons.items()],
@@ -166,18 +193,21 @@ def _quotas(type_campagne: str, inst: dict, candidats: list[dict]) -> ResultatQu
         alertes.append(f"Seulement {total} clients disponibles pour une capacité de {capacite} : la base les prend tous.")
         capacite = total
     try:
-        if type_campagne == "chaud":
+        if strategie == "capacite_prorata":
             ech = {_service_site(l): e for l, e in echantillons.items()}
             eff = {_service_site(l): dispo[l] for l in echantillons}
             # Un échantillon supérieur au disponible est d'abord ramené au disponible
             ech_dispo = {k: min(e, eff[k]) for k, e in ech.items()}
-            lignes = q.quotas_chaud(ech_dispo, eff, capacite, disponibles=eff)
+            lignes = q.quotas_chaud(ech_dispo, eff, capacite, sites_repartis=tuple(dim.get("sous_groupes_repartis") or ()),
+                                    disponibles=eff)
             for l in lignes:
                 l.echantillon = ech[_service_site(l.ligne)]
         else:
             ech_dispo = {s: min(e, dispo[s]) for s, e in echantillons.items()}
-            lignes = q.quotas_svi(ech_dispo, {s: dispo[s] for s in echantillons}, dispo[q.ABANDON], dispo[q.AVEC_SORTIE],
-                                  capacite, pq.get("plancher_abandon") or 0, pq.get("plancher_avec_sortie") or 0)
+            a_plancher = list(dim.get("planchers") or [])
+            planchers = pq.get("planchers") or {}
+            lignes = q.quotas_planchers(ech_dispo, {s: dispo[s] for s in echantillons}, {k: dispo[k] for k in a_plancher},
+                                        capacite, {k: planchers.get(k) or 0 for k in a_plancher})
             for l in lignes:
                 l.echantillon = echantillons.get(l.ligne, 0)
     except q.ErreurQuota as e:
@@ -189,15 +219,26 @@ def _quotas(type_campagne: str, inst: dict, candidats: list[dict]) -> ResultatQu
     return ResultatQuotas(lignes, capacite, alertes=alertes)
 
 
+def selectionner(db: Session, definition: dict, instantane: dict, jour: date):
+    """Étapes propres au modèle : lecture des sources, jointure, découpage, filtres (5.4)."""
+    ctx = pl.Contexte(reglages=instantane.get("reglages") or {},
+                      lignes_calculette=[l["ligne"] for l in instantane["calculette"]],
+                      correspondances=instantane["correspondances"])
+    enregs, jointes = mod.lire(db, definition, jour)
+    return pl.selectionner(definition, ctx, enregs, jointes, jour)
+
+
 def calculer(db: Session, campagne: Campagne, jour: date, utilisateur_id: int | None, graine: int | None = None,
              forcer: bool = False, capacite: int | None = None, volume: int | None = None) -> Lancement:
     """A-05 à A-07. `capacite` et `volume` modifient les paramètres de quota pour ce lancement seulement (5.6)."""
-    if campagne.type not in SELECTIONS:
-        raise ErreurLancement(f"Type de campagne inconnu : {campagne.type}.")
-    alertes = completude(db, campagne.type, jour)
+    try:
+        definition, version = mod.definition_campagne(db, campagne)
+    except mod.ErreurModele as e:
+        raise ErreurLancement(str(e))
+    alertes = mod.completude(db, definition, jour)
     if alertes and not forcer:
         raise ErreurLancement(" ".join(alertes) + " Chargez les données ou relancez en forçant le calcul.")
-    instantane = _instantane(db, campagne)
+    instantane = _instantane(db, campagne, definition, version)
     ajustes = {}
     if capacite is not None:
         ajustes["capacite"] = capacite
@@ -206,21 +247,25 @@ def calculer(db: Session, campagne: Campagne, jour: date, utilisateur_id: int | 
     if ajustes:
         instantane["parametres_quota_campagne"] = dict(instantane["parametres_quota"])
         instantane["parametres_quota"].update(ajustes)
+    from .perimetre import site_executant_propose
     lancement = Lancement(campagne_id=campagne.id, date_reference=jour, statut="calcule",
                           graine=graine if graine is not None else random.randrange(1, 2**31 - 1),
-                          instantane=instantane, cree_par=utilisateur_id, alertes=alertes)
+                          instantane=instantane, cree_par=utilisateur_id, alertes=alertes,
+                          site_executant_id=site_executant_propose(db, campagne), equipes=[])
     db.add(lancement)
     db.flush()
-    retenus, entonnoir, blocages = SELECTIONS[campagne.type](db, instantane, jour)
+    retenus, entonnoir, blocages = selectionner(db, definition, instantane, jour)
     candidats = _nettoyer(db, campagne, instantane, retenus, entonnoir)
-    res = _quotas(campagne.type, instantane, candidats)
+    res = _quotas(definition, instantane, candidats)
     lancement.entonnoir = entonnoir
     lancement.blocages = blocages + res.blocages
     lancement.alertes = alertes + res.alertes
     lancement.instantane = {**instantane, "capacite_effective": res.capacite}
-    for c in candidats:
-        db.add(Candidat(lancement_id=lancement.id, ligne=c["ligne"], numero=c["numero"], source_ref=c["source_ref"],
-                        donnees=c["donnees"]))
+    # Insertion groupée, dans l'ordre des candidats : le tirage les relit par identifiant (A-13)
+    lignes_candidats = [{"lancement_id": lancement.id, "ligne": c["ligne"], "numero": c["numero"],
+                         "source_ref": c["source_ref"], "donnees": c["donnees"]} for c in candidats]
+    for i in range(0, len(lignes_candidats), 5000):
+        db.execute(insert(Candidat), lignes_candidats[i:i + 5000])
     objectifs = {l["ligne"]: l["volume_reel"] for l in instantane["calculette"]}
     for i, l in enumerate(res.lignes):
         db.add(Quota(lancement_id=lancement.id, ligne=l.ligne, ordre=i, echantillon=l.echantillon,
@@ -251,16 +296,17 @@ def grille(db: Session, lancement: Lancement) -> list[dict]:
     ]
 
 
-def capacite(lancement: Lancement) -> int | None:
-    """Froid, Dimelo, OE : pas de capacité à atteindre. Chaud et SVI : somme des quotas = capacité (5.10)."""
-    if lancement.campagne.type in ("chaud", "svi"):
+def capacite(db: Session, lancement: Lancement) -> int | None:
+    """Stratégies avec capacité : somme des quotas = capacité (5.10). Ailleurs, pas de capacité à atteindre."""
+    strategie = (definition_lancement(db, lancement).get("dimensionnement") or {}).get("strategie")
+    if strategie in mod.AVEC_CAPACITE:
         inst = lancement.instantane or {}
         return inst.get("capacite_effective", (inst.get("parametres_quota") or {}).get("capacite"))
     return None
 
 
 def erreurs_grille(db: Session, lancement: Lancement) -> list[str]:
-    return q.controler_ajustement(grille(db, lancement), capacite(lancement))
+    return q.controler_ajustement(grille(db, lancement), capacite(db, lancement))
 
 
 def ajuster(db: Session, lancement: Lancement, quota_id: int, valeur: int, utilisateur_id: int,
@@ -312,12 +358,13 @@ def preparer_lancements_du_jour(db: Session) -> list[Lancement]:
     """A-11 : prépare le lancement de la veille dès que ses données sont chargées. La validation reste humaine."""
     hier = date.today() - timedelta(days=1)
     prepares = []
-    for c in db.scalars(select(Campagne).where(Campagne.actif.is_(True), Campagne.type != "oe")):
-        if not (c.filtres or {}).get("preparation_auto"):
+    for c in db.scalars(select(Campagne).where(Campagne.actif.is_(True))):
+        definition = mod.definition_ou_none(db, c)
+        if definition is None or not mod.capacites(definition)["preparation_auto"] or not (c.filtres or {}).get("preparation_auto"):
             continue
         existe = db.scalar(select(Lancement.id).where(Lancement.campagne_id == c.id, Lancement.date_reference == hier,
                                                       Lancement.statut != "annule").limit(1))
-        if existe or completude(db, c.type, hier):
+        if existe or mod.completude(db, definition, hier):
             continue
         prepares.append(calculer(db, c, hier, None))
     return prepares
@@ -329,14 +376,18 @@ def valider(db: Session, lancement: Lancement, utilisateur_id: int) -> dict:
         raise ErreurLancement("Ce lancement n'est pas en attente de validation.")
     if lancement.blocages:
         raise ErreurLancement("Le lancement est bloqué : " + " ".join(lancement.blocages))
+    if lancement.site_executant_id is None:
+        raise ErreurLancement("Choisissez le site qui traite ce lancement (aucun site exécutant par défaut n'est défini).")
     erreurs = erreurs_grille(db, lancement)
     if erreurs:
         raise ErreurLancement(" ".join(erreurs))
     campagne = lancement.campagne
+    definition = definition_lancement(db, lancement)
+    par_ligne_unique = definition.get("unicite") == "numero_ligne"
     quotas = list(db.scalars(select(Quota).where(Quota.lancement_id == lancement.id).order_by(Quota.ordre)))
     versions: dict[str | None, QuestionnaireVersion] = {}
     for l in quotas:
-        base = base_de_ligne(campagne.type, l.ligne)
+        base = pl.base_de_ligne(definition, l.ligne)
         if base not in versions:
             v = version_publiee(db, campagne.id, base)
             if v is None:
@@ -351,9 +402,9 @@ def valider(db: Session, lancement: Lancement, utilisateur_id: int) -> dict:
     pris: set = set()
     par_ligne: Counter = Counter()
     for l, c, alea in tirage(db, lancement, quotas):
-        version = versions[base_de_ligne(campagne.type, l.ligne)]
-        # Dimelo : un client par numéro et par canal (5.2) ; ailleurs, un numéro une seule fois par base
-        cle = (c.numero, l.ligne) if campagne.type == "dimelo" else c.numero
+        version = versions[pl.base_de_ligne(definition, l.ligne)]
+        # Un client par numéro et par ligne si le modèle le prévoit (Dimelo : par canal, 5.2), sinon une seule fois
+        cle = (c.numero, l.ligne) if par_ligne_unique else c.numero
         if c.numero in exclus or cle in pris:
             continue
         pris.add(cle)
@@ -402,11 +453,23 @@ def annuler(db: Session, lancement: Lancement, utilisateur_id: int, motif: str |
     return {"entrees_fermees": fermees}
 
 
-def groupes_inconnus(db: Session, campagne_id: int, jour: date) -> list[str]:
-    """Aide au paramétrage A-04 : groupes présents dans les clôtures du jour sans correspondance."""
+def valeurs_inconnues(db: Session, campagne: Campagne, jour: date) -> list[str]:
+    """Aide au paramétrage A-04 : valeurs présentes à la date, sans correspondance, dans les sources où une valeur
+    inconnue bloque le lancement (les clôtures au froid)."""
+    definition = mod.definition_ou_none(db, campagne)
+    dec = (definition or {}).get("decoupage") or {}
+    if dec.get("type") != "correspondance":
+        return []
     connus = {_cle(c.valeur_source) for c in db.scalars(select(CorrespondanceLigne).where(
-        CorrespondanceLigne.campagne_id == campagne_id))}
-    debut = datetime.combine(jour, datetime.min.time())
-    groupes = db.scalars(select(SrcTicketCloture.groupe_traitement).distinct().where(
-        or_(SrcTicketCloture.modifie_le >= debut, SrcTicketCloture.cree_le >= debut)))
-    return sorted(g for g in groupes if g and _cle(g) not in connus)
+        CorrespondanceLigne.campagne_id == campagne.id))}
+    bloquantes = {k for k, v in (dec.get("inconnue") or {}).items() if v == "bloquer"}
+    vues = set()
+    for s in definition["sources"]:
+        if s["source"] not in bloquantes:
+            continue
+        debut, fin = pl.fenetre(jour, (s.get("fenetre") or {}).get("jours", 1))
+        for e in mod.lire_source(db, s["source"], (s.get("fenetre") or {}).get("colonnes"), debut, fin):
+            v = e.champs.get(dec["champ"])
+            if v and _cle(v) not in connus:
+                vues.add(v)
+    return sorted(vues)

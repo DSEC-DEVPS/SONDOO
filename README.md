@@ -1,7 +1,8 @@
 # SONDOO – Plateforme de gestion des sondages clients
 
 Application construite à partir du *Cahier des charges – Plateforme de gestion des sondages clients*.
-Livraisons faites : **lots 0 et 1** (le socle et la campagne **À froid** de bout en bout), **lot 2** (questionnaires complets) **lot 3** (les cinq campagnes tournent dans SONDOO) **lot 4** (supervision) et **lot 5** (reporting et conservation des données).
+Livraisons faites : **lots 0 et 1** (le socle et la campagne **À froid** de bout en bout), **lot 2** (questionnaires complets) **lot 3** (les cinq campagnes tournent dans SONDOO) **lot 4** (supervision) et **lot 5** (reporting et conservation des données),
+puis les **évolutions de novembre 2026** : modèles de campagne et sources déclarables, sites et matrice des droits, règles de cohérence des questionnaires, export « Sondages complets », filtres en cascade, supervision clarifiée (détail dans [NOTES_DE_VERSION.md](NOTES_DE_VERSION.md)).
 
 | Composant | Technologie |
 |---|---|
@@ -39,11 +40,28 @@ Ce script écrit dans `depot/` des exports fictifs de la veille pour les cinq ca
 
 MySQL n'est joignable que depuis le poste qui fait tourner Docker (port lié à `127.0.0.1`).
 
-- **Dans le navigateur (Adminer)** : `docker compose --profile outils up -d adminer`, puis <http://localhost:8081>.
+- **Dans le navigateur (Adminer)** : démarré avec les autres conteneurs par `docker compose up -d`, sur <http://localhost:8081> (variable `SONDOO_ADMINER_PORT`).
   Système `MySQL`, serveur `mysql`, utilisateur `sondoo`, mot de passe = `SONDOO_MYSQL_PASSWORD` du fichier `.env`, base `sondoo`.
 - **Avec un client (DBeaver, MySQL Workbench…)** : hôte `127.0.0.1`, port `3307` (variable `SONDOO_MYSQL_PORT`), mêmes identifiants.
 
-Adminer s'arrête avec `docker compose stop adminer` ; il ne démarre jamais avec un simple `docker compose up`.
+Adminer s'arrête seul avec `docker compose stop adminer`.
+
+### Mettre à jour une installation existante
+
+```bash
+docker compose up -d --build
+```
+
+Au démarrage, l'API applique les migrations (`alembic upgrade head`, jusqu'à la 0013) puis complète les données de référence (`python -m app.seed`) sans toucher à ce qui existe :
+les cinq campagnes deviennent des modèles système, les profils de droits reproduisent exactement les droits des six rôles, un site « Siège » (vision globale, exécutant par défaut) reçoit tout ce qui existait, et les règles de cohérence d'exemple sont proposées dans des **brouillons** de questionnaire, jamais publiées d'office. Sauvegardez la base avant la mise à jour.
+
+### Campagne d'exemple « Max It »
+
+```bash
+docker compose exec api python scripts/exemple_max_it.py
+```
+
+Déclare une source « Souscriptions Max It », un modèle et une campagne d'exemple (fictifs), sans une ligne de code : c'est le mode d'emploi pour ajouter une nouvelle campagne.
 
 ## Ce que couvre la livraison
 
@@ -83,20 +101,38 @@ Adminer s'arrête avec `docker compose stop adminer` ; il ne démarre jamais ave
   - **vue lancement** comparant joignabilité et refus à la moyenne des 30 derniers jours ;
   - pause et priorité d'un lancement.
 - **Reporting (lot 5, module F)** :
-  - indicateurs de la section 11.1 (joignabilité, complétion, réussite, refus, tentatives par sondé, délai ticket → sondage, CSAT, NPS, FCR), calculés à partir des réponses rattachées à un indicateur ;
+  - indicateurs de la section 11.1 (joignabilité, complétion, réussite, refus, tentatives par sondé, délai ticket → sondage, CSAT, DSAT, NPS, FCR), calculés à partir des réponses rattachées à un indicateur ;
   - filtres sur tous les axes de la section 11.2 ;
   - comparaison avec la période précédente, évolution jour par jour (courbe) et mois par mois ;
   - suivi COPC avec projection de fin de mois, productivité des agents, verbatims avec recherche ;
   - export Excel ou CSV de chaque tableau, filtres appliqués ;
-  - rapport mensuel produit le 1er du mois ;
-  - clients très insatisfaits remontés au gestionnaire (F-06) ;
+  - pour un mois, le raccourci « Mois » des filtres puis « Tout le tableau de bord » (le rapport mensuel figé a été retiré : il ignorait le périmètre) ;
+  - causes d'insatisfaction (menu à part) : clients dont la CSAT, le NPS ou le FCR est alarmant, analysés par indicateur sur une arborescence de 5 niveaux propre à chaque campagne (arbre dépliable, recherche, glisser-déposer), avec export ;
   - périmètre du rôle appliqué par le serveur : un superviseur voit son équipe, un agent ses chiffres, et le lecteur ne voit jamais de numéro, y compris dans les verbatims et les exports.
 - **Conservation des données (3.3)** :
   - export à la demande, sur n'importe quelle période et pour une ou plusieurs campagnes, dans un ZIP : un classeur par lancement (une feuille par base, plus les tentatives, les réponses et la grille de quotas), un par campagne pour le DEJA SONDE, un par type de source ;
   - mode « exporter puis libérer l'outil » : la suppression n'a lieu que si les comptes de lignes concordent, sinon elle est annulée et l'administrateur alerté ;
   - restent toujours le DEJA SONDE récent, les PERMANENT et les indicateurs mensuels ; les sources ne sont supprimées que si toutes les campagnes sont cochées ;
   - chaque export reste téléchargeable 30 jours et est tracé dans un historique.
-- **Sécurité** : JWT de 15 minutes et cookie de rafraîchissement HttpOnly de 8 heures avec rotation, verrouillage après 5 échecs, déconnexion après 30 minutes d'inactivité, contrôle des droits côté serveur, numéros masqués pour les rôles qui n'en ont pas besoin, journal d'audit.
+- **Modèles de campagne et sources déclarables (évolutions)** :
+  - une source se **déclare** depuis l'écran « Données sources » : nom, mots du nom de fichier, colonnes reconnues, colonne de date, clé de jointure. Les fichiers sont reconnus par leur signature de colonnes ;
+  - un **modèle de campagne** décrit le déroulé en étapes (sources et fenêtre, jointure, champs calculés, découpage en lignes de quota, filtres, données gardées, dimensionnement) ; il est versionné (brouillon, publié, archivé) et se teste « à blanc » sur les données chargées ;
+  - les cinq campagnes historiques sont devenues des modèles système, avec un résultat identique à l'ancien moteur (vérifié par test) ;
+  - chaque lancement garde une copie du modèle utilisé : le rejeu reste identique même si le modèle change.
+- **Sites et droits (évolutions)** :
+  - **sites** : un site à vision globale voit et gère tout ; les autres gèrent leurs campagnes. Un lancement validé est traité par le site **exécutant par défaut** (« Appel sortant »), sauf exception fixée sur la campagne ; le gestionnaire peut le réassigner à un autre site. Le **distributeur** du site exécutant le confie ensuite à une ou plusieurs de ses équipes, avec un lot d'entrées par équipe, que chaque superviseur répartit entre ses agents (menus « Distribution » et « Équipes »). Le site qui gère la campagne suit ses lancements en temps réel, agents du site exécutant compris, sans les gérer ;
+  - **matrice des droits** façon QUALITUS : permissions `module.action` regroupées en modules, profils système (identiques aux droits d'avant, vérifié route par route) et profils personnalisés ; seul l'administrateur modifie la matrice ;
+  - **droits par utilisateur** : hériter, autoriser ou refuser une permission, avec date d'expiration et motif (intérim, remplacement).
+- **Questionnaires (évolutions)** :
+  - **règles de cohérence** entre questions (« si … alors … », conditions combinées en groupes ET / OU imbriqués) : *bloquante* (« Sondé » impossible tant que l'agent n'a pas corrigé) ou *avertissement* (l'agent justifie ; la justification est gardée et le sondage part en relecture). Le serveur revérifie à l'issue, et une correction du superviseur ne peut pas créer de contradiction bloquante ;
+  - l'éditeur **détecte les contradictions** entre règles ; une contradiction qui rend le questionnaire impossible à terminer bloque la publication. Droit dédié : `questionnaires.regles_coherence` ;
+  - un **commentaire facultatif** est proposé sur chaque question, sauf le texte libre ;
+  - une **réponse peut appeler un commentaire** (facultatif, demandé ou obligatoire), avec une invite en français et en bambara.
+- **Export « Sondages complets »** : une ligne par client sondé, une feuille par questionnaire : contexte du ticket, déroulé des appels, réponses en libellés avec précision et commentaires, corrections (valeur de l'agent et motif), justifications de cohérence, relecture et contre-appel, avec l'état des contrôles et l'option « contrôles terminés seulement ». Depuis la page d'un lancement ou depuis Reporting (filtres appliqués) ; numéros en clair, comme à l'écran ; export journalisé.
+- **Tout le tableau de bord en un export** : le bouton « Tout le tableau de bord », en haut à droite du Reporting, télécharge un classeur qui suit les filtres : filtres appliqués, synthèse avec comparaison, jour par jour, mois par mois, une feuille par axe, COPC, agents et verbatims.
+- **Filtres du reporting en cascade** : chaque liste ne propose que les valeurs qui existent avec les autres filtres choisis (par exemple les conseillers des tickets du lancement choisi), avec le nombre d'entrées ; les agents proposés sont ceux qui ont traité ces entrées.
+- **Supervision clarifiée** : un onglet **Contrôles** réunit relectures et contre-appels, avec compteurs et filtres, dans un vocabulaire unique (Non relu, Conforme, Anomalie à traiter, Corrigé, Anomalie close ; À contre-appeler, Confirmé, Non confirmé, Client injoignable). Une anomalie se corrige, se clôt avec un commentaire, ou se tranche par un contre-appel. Le contre-appel a trois issues (Confirmé, Non confirmé, À rappeler) ; au-delà du nombre d'essais paramétré (2 par défaut), le client est « injoignable ». Les lancements clôturés restent suivis en Supervision jusqu'à la purge. Les **signalements des agents** se traitent depuis la fiche avec un formulaire (suite donnée et ce qui a été fait) ; les **alertes automatiques sur les appels** ont leur propre onglet, avec « marquer comme vue ».
+- **Sécurité** : JWT de 15 minutes et cookie de rafraîchissement HttpOnly de 8 heures avec rotation, verrouillage après 5 échecs, déconnexion après 30 minutes d'inactivité, contrôle des droits côté serveur, journal d'audit. Les numéros sont en clair pour tous les profils, à l'écran comme dans les exports ; l'administrateur peut encore les masquer pour un profil ou un compte en retirant « Voir les numéros des clients en clair » dans la matrice des droits.
 
 ## Tests
 
@@ -106,7 +142,8 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # sous L
 .venv/Scripts/python -m pytest
 ```
 
-Les 63 tests reprennent les exemples chiffrés et les critères de recette du cahier des charges : normalisation, exclusion à 44 et 46 jours, grilles chaud (700) et SVI (planchers, 13 manquants redistribués), logique conditionnelle et conditions relevées dans les questionnaires du métier, « Autre » à préciser, versions et droits de publication, duplication, bases SVI, parcours complets du froid, du chaud, du SVI, de Dimelo et de l'OE, alertes, relectures, corrections, contre-appels, signalements et portefeuilles, CSAT et FCR identiques au calcul à la main, droits du lecteur, exports, conservation avec suppression contrôlée, 3 tentatives puis « Injoignable », sécurité.
+Les 143 tests reprennent les exemples chiffrés et les critères de recette du cahier des charges : normalisation, exclusion à 44 et 46 jours, grilles chaud (700) et SVI (planchers, 13 manquants redistribués), logique conditionnelle et conditions relevées dans les questionnaires du métier, « Autre » à préciser, versions et droits de publication, duplication, bases SVI, parcours complets du froid, du chaud, du SVI, de Dimelo et de l'OE, alertes, relectures, corrections, contre-appels, signalements et portefeuilles, CSAT et FCR identiques au calcul à la main, droits du lecteur, exports, conservation avec suppression contrôlée, 3 tentatives puis « Injoignable », sécurité.
+S'y ajoutent, pour les évolutions : la comparaison de chaque campagne historique avec une copie figée de l'ancien moteur (`tests/reference/ancien_moteur.py`), l'équivalence des droits route par route avec l'ancien contrôle par rôle (`tests/reference/droits_par_route.json`), les sites de bout en bout, les règles de cohérence (poste, serveur, contradictions), l'export « Sondages complets », les filtres en cascade et le cycle des anomalies.
 
 Mesures faites sur la pile Docker de développement :
 
@@ -119,6 +156,8 @@ Mesures faites sur la pile Docker de développement :
 - Les textes des 7 questionnaires ont été reconstruits à partir de la liste des questions de la section 6.4. Ils sont à aligner sur les questionnaires officiels, et la version en bambara est à saisir : l'éditeur signale « bm ? » sur chaque question à traduire.
 - La liste « Motifs de contact SVI (provisoire) » ne compte que 24 motifs. La liste officielle d'environ 140 motifs se colle dans Référentiels → Listes longues, puis se recharge dans la question Q2 des trois questionnaires SVI (en créant une nouvelle version).
 - Le délai « le lendemain, à une autre plage horaire » après la 2e tentative est réglé à 26 heures. Il reste modifiable dans la fiche de campagne.
+- Les règles de cohérence d'exemple (À chaud, OE, Dimelo) et les commentaires demandés sur certaines réponses sont marqués « à valider métier » dans des brouillons : à relire, ajuster et publier par le responsable des campagnes.
+- La campagne Max It est un exemple fictif (source, colonnes, découpage par canal et questions inventés) : elle illustre la méthode, pas la vraie campagne.
 
 ## Suite (lot 6)
 

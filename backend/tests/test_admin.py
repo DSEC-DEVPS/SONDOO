@@ -37,10 +37,10 @@ def test_admin_peut_tout_faire(client, db):
     agents = client.get("/api/supervision/equipe", headers=adm).json()["agents"]
     assert client.post("/api/supervision/portefeuille", headers=adm,
                        json={"agent_id": agents[0]["id"], "lancement_id": lid, "nombre": 2}).json()["attribuees"] == 2
-    # L'admin voit les numéros, les clients insatisfaits, le reporting complet ; il produit le rapport mensuel
+    # L'admin voit les numéros, les clients insatisfaits, le reporting complet
     assert "•" not in client.get(f"/api/lancements/{lid}/entrees", headers=adm).json()[0]["numero"]
-    assert client.get("/api/reporting/clients", headers=adm).status_code == 200
-    assert client.post("/api/reporting/rapports", headers=adm, json={"mois": f"{date.today():%Y-%m}"}).status_code == 200
+    assert client.get("/api/causes/a-analyser", headers=adm).status_code == 200
+    assert client.get("/api/reporting/export", headers=adm, params={"vue": "tout"}).status_code == 200
     # Responsable : annulation d'un lancement
     assert client.post(f"/api/lancements/{lid}/annuler", headers=adm, json={"motif": "test"}).status_code == 200
     # Les autres rôles restent limités

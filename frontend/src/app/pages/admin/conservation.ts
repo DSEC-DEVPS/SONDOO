@@ -41,6 +41,11 @@ import { telecharger } from '../../shared/telechargement';
             <strong>Exporter puis libérer l'outil</strong><span class="sub">Les fichiers sont produits, puis les données exportées sont supprimées, seulement si le nombre de lignes exportées est égal au nombre de lignes en base.</span></label>
         </div>
         <p class="sub">Restent toujours : les DEJA SONDE plus récents que le délai d'exclusion le plus long, les numéros PERMANENT et les indicateurs mensuels.</p>
+        @if (mode === 'exporter_liberer') {
+          <div class="alert warn">Après la suppression, le Reporting ne pourra plus recalculer ces mois en détail (agents, axes, verbatims, COPC) : seuls les indicateurs mensuels resteront.
+            Avant de libérer, faites <strong>Reporting › Tout le tableau de bord</strong> sur chaque mois concerné (raccourci « Mois ») et conservez les classeurs.
+            L'archive produite ici reste téléchargeable pendant le délai fixé dans Paramètres (30 jours par défaut).</div>
+        }
         <button class="primary" [class.danger]="mode === 'exporter_liberer'" [disabled]="!choisies.size || enCours()" (click)="lancer()">
           {{ enCours() ? 'Export en cours…' : mode === 'exporter' ? 'Exporter' : 'Exporter puis supprimer' }}</button>
       </div>

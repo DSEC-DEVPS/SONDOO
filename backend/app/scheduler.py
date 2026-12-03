@@ -37,14 +37,6 @@ def alertes() -> None:
             log.info("Alertes : %s actives, %s nouvelles, %s résolues", r["actives"], r["nouvelles"], r["resolues"])
 
 
-def rapport_mensuel() -> None:
-    """F-05 : le 1er du mois, rapport du mois écoulé ; expiration des exports de plus de 30 jours."""
-    mois = date.today().replace(day=1) - timedelta(days=1)
-    with SessionLocal() as db:
-        f = fichiers.rapport_mensuel(db, f"{mois:%Y-%m}")
-        log.info("Rapport mensuel %s produit (%s)", f"{mois:%Y-%m}", f.nom)
-
-
 def menage() -> None:
     with SessionLocal() as db:
         n = fichiers.purger_expires(db)
@@ -65,7 +57,6 @@ def main() -> None:
     planif = BlockingScheduler(timezone="Africa/Bamako")
     planif.add_job(lire_dossier, "interval", minutes=1, id="dossier", max_instances=1, coalesce=True)
     # La spécification prévoit 15 min ; la libération des réservations est plus fine pour respecter C-02.
-    planif.add_job(rapport_mensuel, "cron", day=1, hour=6, id="rapport_mensuel", coalesce=True)
     planif.add_job(menage, "cron", hour=3, id="menage", coalesce=True)
     planif.add_job(alertes, "interval", minutes=5, id="alertes", max_instances=1, coalesce=True)
     planif.add_job(entretien_file, "interval", minutes=1, id="file", max_instances=1, coalesce=True)

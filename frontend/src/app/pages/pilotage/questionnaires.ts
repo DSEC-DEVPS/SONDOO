@@ -5,15 +5,15 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
 import { EditeurQuestionnaire } from '../../shared/editeur-questionnaire';
-import { Definition, Reponses } from '../../shared/moteur';
+import { EditeurRegles } from '../../shared/editeur-regles';
+import { Definition, Reponses, violations } from '../../shared/moteur';
 import { Changement, QuestionnaireView } from '../../shared/questionnaire-view';
 
 const STATUTS: Record<string, [string, string]> = { brouillon: ['brouillon', 'warn'], publie: ['publiée', 'ok'], archive: ['archivée', ''] };
-const BASES_SVI = ['GLOBALE', 'ABANDON', 'AVEC SORTIE'];
 
 @Component({
   selector: 'app-questionnaires',
-  imports: [FormsModule, DatePipe, EditeurQuestionnaire, QuestionnaireView],
+  imports: [FormsModule, DatePipe, EditeurQuestionnaire, EditeurRegles, QuestionnaireView],
   template: `
     @if (message()) { <div class="alert ok">{{ message() }}</div> }
     @if (erreur()) { <div class="alert danger">{{ erreur() }}</div> }
@@ -32,8 +32,8 @@ const BASES_SVI = ['GLOBALE', 'ABANDON', 'AVEC SORTIE'];
           @if (formulaire() === 'copie') {
             <label class="field">Vers la campagne <select [(ngModel)]="cibleId">@for (c of campagnes(); track c.id) { <option [ngValue]="c.id">{{ c.nom }}</option> }</select></label>
           }
-          @if (typeCible() === 'svi') {
-            <label class="field">Base <select [(ngModel)]="base">@for (b of basesSvi; track b) { <option>{{ b }}</option> }</select></label>
+          @if (basesCible().length) {
+            <label class="field">Base <select [(ngModel)]="base">@for (b of basesCible(); track b) { <option>{{ b }}</option> }</select></label>
           }
           <button class="primary" [disabled]="!nom.trim()" (click)="formulaire() === 'nouveau' ? creer() : dupliquer()">
             {{ formulaire() === 'nouveau' ? 'Créer le brouillon' : 'Créer la copie' }}</button>
@@ -62,22 +62,28 @@ const BASES_SVI = ['GLOBALE', 'ABANDON', 'AVEC SORTIE'];
           <div class="row barre">
             <div class="tabs mini">
               <button [class.active]="mode() === 'visuel'" (click)="basculerMode('visuel')">Éditeur</button>
+              <button [class.active]="mode() === 'regles'" (click)="basculerMode('regles')">Règles de cohérence ({{ brouillonCourant()?.regles?.length ?? 0 }})</button>
               <button [class.active]="mode() === 'json'" (click)="basculerMode('json')">JSON (avancé)</button>
             </div>
             <span class="spacer"></span>
             @if (v.statut === 'brouillon' && pilote()) {
               @if (modifie()) { <span class="badge warn">modifications non enregistrées</span> }
               <button (click)="enregistrer(v)" [disabled]="!modifie()">Enregistrer le brouillon</button>
-              <button class="primary" [disabled]="!auth.a('responsable')" (click)="publier(v)" [title]="auth.a('responsable') ? '' : 'Réservé au responsable des campagnes'">Publier</button>
+              <button class="primary" [disabled]="!auth.peut('questionnaires.publier') || !campagne().geree" (click)="publier(v)" [title]="auth.peut('questionnaires.publier') ? '' : 'Réservé au responsable des campagnes'">Publier</button>
             }
-            @if (v.statut === 'publie' && auth.a('responsable')) { <button class="danger" (click)="archiver(v)">Archiver</button> }
+            @if (v.statut === 'publie' && auth.peut('questionnaires.publier') && campagne().geree) { <button class="danger" (click)="archiver(v)">Archiver</button> }
           </div>
           <div class="cote">
             <div class="gauche">
               @if (mode() === 'visuel') {
                 @if (brouillonCourant(); as d) {
-                  <app-editeur-questionnaire [definition]="d" (definitionChange)="majDefinition($event)"
+                  <app-editeur-questionnaire [definition]="d" (definitionChange)="majDefinition($event)" [variables]="variables()"
                     [lectureSeule]="v.statut !== 'brouillon' || !pilote()" (erreur)="erreur.set($event)" />
+                }
+              } @else if (mode() === 'regles') {
+                @if (brouillonCourant(); as d) {
+                  <app-editeur-regles [definition]="d" (definitionChange)="majDefinition($event)" [campagneId]="campagne().id"
+                    [lectureSeule]="v.statut !== 'brouillon' || !pilote()" [droit]="auth.peut('questionnaires.regles_coherence')" />
                 }
               } @else {
                 <textarea class="mono json" [ngModel]="json" (ngModelChange)="majJson($event)" [readonly]="v.statut !== 'brouillon' || !pilote()"></textarea>
@@ -88,7 +94,9 @@ const BASES_SVI = ['GLOBALE', 'ABANDON', 'AVEC SORTIE'];
               <div class="row"><h3 style="margin:0">Prévisualisation</h3><span class="spacer"></span><button class="ghost" (click)="reponsesApercu.set({})">Réinitialiser</button></div>
               <p class="sub">Telle que l'agent la verra, avec une entrée fictive.</p>
               @if (brouillonCourant(); as d) {
-                <div class="apercu"><app-questionnaire [definition]="d" [donnees]="fictive" [reponses]="reponsesApercu()" (changement)="majApercu($event)" /></div>
+                <div class="apercu"><app-questionnaire [definition]="d" [donnees]="fictive" [reponses]="reponsesApercu()" (changement)="majApercu($event)"
+                  [incoherences]="incoherencesApercu()" [justifications]="justificationsApercu()"
+                  (justifier)="justifierApercu($event)" /></div>
               }
             </div>
           </div>
@@ -117,7 +125,13 @@ export class Questionnaires {
   version = signal<any>(null);
   brouillonCourant = signal<Definition | null>(null);
   reponsesApercu = signal<Reponses>({});
-  mode = signal<'visuel' | 'json'>('visuel');
+  mode = signal<'visuel' | 'regles' | 'json'>('visuel');
+  justificationsApercu = signal<Record<string, string>>({});
+  /** L'aperçu applique les règles comme le poste agent, pour les essayer avant publication. */
+  incoherencesApercu = computed(() => {
+    const d = this.brouillonCourant();
+    return d ? violations(d, this.reponsesApercu()) : [];
+  });
   modifie = signal(false);
   formulaire = signal<'nouveau' | 'copie' | null>(null);
   message = signal('');
@@ -125,13 +139,12 @@ export class Questionnaires {
   jsonErreur = signal('');
   json = '';
   nom = '';
-  base = 'GLOBALE';
+  base = '';
   cibleId: number | null = null;
-  basesSvi = BASES_SVI;
   fictive = { service: '7400', site: 'CM', motif: 'Réclamation facture', date_ticket: '24/10/2026', canal: 'WhatsApp',
     groupe: 'BACKOFFICE_CM', agent: 'Aminata' };
 
-  pilote = computed(() => this.auth.a('gestionnaire', 'responsable'));
+  pilote = computed(() => this.auth.peut('questionnaires.modifier') && this.campagne()?.geree !== false);
 
   constructor() {
     this.http.get<any[]>('/api/campagnes').subscribe((c) => this.campagnes.set(c));
@@ -141,10 +154,14 @@ export class Questionnaires {
     });
   }
 
-  typeCible() {
-    if (this.formulaire() === 'copie') return this.campagnes().find((c) => c.id === this.cibleId)?.type;
-    return this.campagne().type;
+  /** Bases de la campagne cible, d'après son modèle (le SVI en a trois ; la plupart des modèles aucune). */
+  basesCible(): string[] {
+    const c = this.formulaire() === 'copie' ? this.campagnes().find((x) => x.id === this.cibleId) : this.campagne();
+    const bases = c?.capacites?.bases ?? [];
+    if (bases.length && !bases.includes(this.base)) this.base = bases[bases.length - 1];
+    return bases;
   }
+  variables = computed(() => [...(this.campagne()?.capacites?.variables ?? []), 'agent']);
   statut(s: string) {
     return STATUTS[s] ?? [s, ''];
   }
@@ -189,6 +206,7 @@ export class Questionnaires {
     this.jsonErreur.set('');
     this.modifie.set(false);
     this.reponsesApercu.set({});
+    this.justificationsApercu.set({});
   }
 
   majDefinition(d: Definition) {
@@ -205,13 +223,17 @@ export class Questionnaires {
       this.jsonErreur.set('JSON invalide : ' + e.message);
     }
   }
-  basculerMode(m: 'visuel' | 'json') {
-    if (m === 'visuel' && this.jsonErreur()) return;
+  basculerMode(m: 'visuel' | 'regles' | 'json') {
+    if (m !== 'json' && this.jsonErreur()) return;
     if (m === 'json') this.json = JSON.stringify(this.brouillonCourant(), null, 2);
     this.mode.set(m);
   }
+  justifierApercu(ev: { regle: string; texte: string }) {
+    this.justificationsApercu.update((j) => ({ ...j, [ev.regle]: ev.texte }));
+  }
   majApercu(ev: Changement) {
-    this.reponsesApercu.update((r) => ({ ...r, [ev.code]: { valeur: ev.valeur, commentaire: ev.commentaire, precision: ev.precision } }));
+    this.reponsesApercu.update((r) => ({ ...r, [ev.code]: { valeur: ev.valeur, commentaire: ev.commentaire, precision: ev.precision,
+      commentaires_choix: ev.commentaires_choix ?? {} } }));
   }
 
   private base_url() {
@@ -254,7 +276,7 @@ export class Questionnaires {
   }
   async creer() {
     try {
-      const r = await firstValueFrom(this.http.post<any>(this.base_url(), { nom: this.nom, base: this.typeCible() === 'svi' ? this.base : null }));
+      const r = await firstValueFrom(this.http.post<any>(this.base_url(), { nom: this.nom, base: this.basesCible().length ? this.base : null }));
       this.formulaire.set(null);
       this.nom = '';
       this.ok('Questionnaire créé en brouillon.');
@@ -264,7 +286,7 @@ export class Questionnaires {
   async dupliquer() {
     try {
       const r = await firstValueFrom(this.http.post<any>(`${this.base_url()}/${this.choisi().id}/dupliquer`,
-        { campagne_id: this.cibleId, nom: this.nom, base: this.typeCible() === 'svi' ? this.base : null }));
+        { campagne_id: this.cibleId, nom: this.nom, base: this.basesCible().length ? this.base : null }));
       this.formulaire.set(null);
       this.ok(`Copie créée en brouillon dans la campagne ${this.campagnes().find((c) => c.id === r.campagne_id)?.nom}.`);
       this.nom = '';

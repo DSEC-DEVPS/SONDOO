@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..engine.numeros import formater_paires
 from ..models import STATUTS_FINAUX, Campagne, Entree, Lancement, QuestionnaireVersion, Signalement, Tentative, Utilisateur
-from ..security import exiger
+from ..security import permission
 from ..services import file_appel as f
 from ..services.audit import parametre
 
 router = APIRouter(prefix="/api/agent", tags=["poste agent"])
-agent = exiger("agent", "superviseur")
+agent = permission("poste.sonder")
 STATUTS_AGENT = ("disponible", "pause", "formation", "hors_ligne")
 
 
@@ -101,6 +101,7 @@ class Issue(BaseModel):
     note: str | None = None
     rappel_a: datetime | None = None
     rappel_par_moi: bool = False
+    justifications: dict[str, str] = {}
 
 
 @router.post("/entrees/{eid}/issue")
@@ -108,7 +109,7 @@ def issue(eid: int, data: Issue, db: Session = Depends(get_db), u: Utilisateur =
     e = _mienne(db, eid, u)
     try:
         statut = f.enregistrer_issue(db, e, u, data.issue, data.rappel_a.replace(tzinfo=None) if data.rappel_a else None,
-                                     data.note, data.rappel_par_moi)
+                                     data.note, data.rappel_par_moi, justifications=data.justifications)
     except f.ErreurFile as err:
         db.rollback()
         raise HTTPException(409, str(err))
