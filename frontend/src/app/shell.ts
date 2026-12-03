@@ -39,7 +39,7 @@ const MENU: Section[] = [
     titre: 'Analyse',
     liens: [{ lien: '/reporting', libelle: { agent: 'Mes chiffres', superviseur: "Chiffres de l'équipe", defaut: 'Tableaux de bord' },
       icone: 'reporting', perm: 'reporting.consulter' },
-      { lien: '/causes', libelle: "Causes d'insatisfaction", icone: 'causes', perm: ['causes.consulter', 'causes.analyser', 'causes.parametrer'] }],
+      { lien: '/causes', libelle: "Causes d'insatisfaction", icone: 'causes', perm: ['causes.consulter', 'causes.analyser', 'causes.arborescence'] }],
   },
   {
     titre: 'Administration',

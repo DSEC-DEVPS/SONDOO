@@ -79,7 +79,8 @@ PERMISSIONS: list[tuple[str, str, tuple[str, ...]]] = [
 
     ("causes.consulter", "Voir les analyses de causes d'insatisfaction et les exporter", (G, R, L)),
     ("causes.analyser", "Analyser la cause d'un client insatisfait, modifier une analyse", (G, R)),
-    ("causes.parametrer", "Paramétrer l'arborescence des causes d'une campagne", (G,)),
+    ("causes.arborescence", "Voir l'onglet « Arborescence des causes »", (G, R)),
+    ("causes.parametrer", "Créer et modifier l'arborescence des causes et ses options", (G,)),
 
     ("conservation.exporter", "Exporter les données (archive)", (R,)),
     ("conservation.liberer", "Exporter puis supprimer les données (libérer l'outil)", (R,)),

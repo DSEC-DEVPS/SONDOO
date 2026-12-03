@@ -1,15 +1,14 @@
-import { DatePipe, NgTemplateOutlet } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
-import { FicheEntree } from '../../shared/fiche-entree';
+import { ActivatedRoute, Router } from '@angular/router';
+import { ArbreCauses } from '../../shared/arbre-causes';
 import { Pagination } from '../../shared/pagination';
 
 type Onglet = 'a_analyser' | 'analysees' | 'arborescence';
-interface Noeud { id: number; libelle: string; niveau: number; enfants: Noeud[] }
-interface Formulaire { choix: (number | null)[]; commentaire: string; action: string }
 
 const INDICATEURS = ['DSAT', 'NPS', 'FCR'];
 const LIBELLES_IND: Record<string, string> = { DSAT: 'DSAT', NPS: 'NPS détracteur', FCR: 'FCR non résolu' };
@@ -17,7 +16,7 @@ const LIBELLES_IND: Record<string, string> = { DSAT: 'DSAT', NPS: 'NPS détracte
 /** Causes d'insatisfaction : clients à analyser (badges par indicateur), analyses faites, arborescence des causes. */
 @Component({
   selector: 'app-causes',
-  imports: [DatePipe, NgTemplateOutlet, FormsModule, FicheEntree, Pagination],
+  imports: [DatePipe, FormsModule, ArbreCauses, Pagination],
   template: `
     <div class="page">
     <div class="page-head"><div><h1>Causes d'insatisfaction</h1>
@@ -61,7 +60,8 @@ const LIBELLES_IND: Record<string, string> = { DSAT: 'DSAT', NPS: 'NPS détracte
           <tr><th>Sondé le</th><th>Campagne</th><th>Ligne</th><th>Numéro</th><th>CSAT</th><th>NPS</th><th>FCR</th>
             @if (onglet() === 'a_analyser') { <th>Verbatim</th><th>À analyser</th> } @else { <th>Indicateur</th><th>Causes</th><th>Commentaire</th><th>Analysé</th> }</tr>
           @for (x of lignes(); track $index) {
-            <tr class="clic" [class.choisie]="ouverte() === x.entree_id" (click)="ouvrir(x.entree_id)">
+            <tr class="clic" [class.choisie]="ouverte() === x.entree_id" (click)="ouvrir(x.entree_id, $event)" (auxclick)="ouvrir(x.entree_id, $event)"
+              title="Ouvrir l'analyse du client n° {{ x.entree_id }}">
               <td>{{ x.date | date: 'dd/MM/yyyy HH:mm' }}</td>
               <td>{{ x.campagne }}<div class="sub">#{{ x.lancement_id }}@if (x.agent) { · {{ x.agent }} }</div></td>
               <td>{{ x.ligne }}</td><td class="num">{{ x.numero }}</td>
@@ -84,125 +84,37 @@ const LIBELLES_IND: Record<string, string> = { DSAT: 'DSAT', NPS: 'NPS détracte
         </table></div>
         <app-pagination [page]="pagination().page" [pages]="pagination().pages" [total]="pagination().total" [taille]="pagination().taille" (changer)="charger($event)" />
       </div>
-
-      @if (ouverte() && detail(); as d) {
-        <div class="analyse-zone" id="analyse">
-          <div class="card analyse">
-            <div class="entete"><h2>Analyse · client #{{ d.entree_id }}</h2><span class="spacer"></span>
-              <button class="ghost" (click)="fermer()">Fermer</button></div>
-            <p class="sub">{{ d.campagne }} · lancement #{{ d.lancement_id }} · {{ d.ligne }} · {{ d.numero }} · sondé le {{ d.date | date: 'dd/MM/yyyy HH:mm' }}</p>
-            @if (d.verbatim) { <blockquote>{{ d.verbatim }}</blockquote> }
-            @for (i of d.indicateurs; track i.indicateur) {
-              <section class="indicateur">
-                <h3><span class="badge danger">{{ i.indicateur }}</span> {{ i.libelle }} <span class="sub">· réponse : {{ i.valeur }}</span></h3>
-                @if (i.analyse && edition() !== i.indicateur) {
-                  <dl>
-                    <dt>Cause</dt><dd>{{ i.analyse.causes.join(' › ') || 'Sans arborescence' }}</dd>
-                    <dt>Commentaire</dt><dd>{{ i.analyse.commentaire }}</dd>
-                    @if (i.analyse.action) { <dt>Action menée</dt><dd>{{ i.analyse.action }}</dd> }
-                    <dt>Par</dt><dd>{{ i.analyse.auteur ?? '—' }} le {{ i.analyse.cree_le | date: 'dd/MM/yyyy HH:mm' }}
-                      @if (i.analyse.modifie_le) { · modifiée par {{ i.analyse.modifie_par }} le {{ i.analyse.modifie_le | date: 'dd/MM/yyyy HH:mm' }} }</dd>
-                  </dl>
-                  @if (peutAnalyser()) { <button (click)="modifier(i)">Modifier l'analyse</button> }
-                } @else if (peutAnalyser()) {
-                  @if (formulaires[i.indicateur]; as fo) {
-                    @if (!i.arbre.length) {
-                      <div class="alert info">Pas d'arborescence des causes pour {{ i.indicateur }} dans cette campagne : décrivez la cause dans le commentaire.</div>
-                    } @else {
-                      <div class="niveaux">
-                        @for (n of niveaux(i.arbre, fo); track $index; let k = $index) {
-                          <label class="field">Niveau {{ k + 1 }}
-                            <select [ngModel]="fo.choix[k]" (ngModelChange)="choisirNiveau(fo, k, $event)">
-                              <option [ngValue]="null">— Choisir —</option>
-                              @for (o of n; track o.id) { <option [ngValue]="o.id">{{ o.libelle }}</option> }
-                            </select></label>
-                        }
-                      </div>
-                    }
-                    <label class="field">Commentaire (obligatoire)
-                      <textarea rows="3" [(ngModel)]="fo.commentaire" placeholder="Ce qui explique l'insatisfaction de ce client"></textarea></label>
-                    <label class="field">Action menée auprès du client (facultatif)
-                      <input [(ngModel)]="fo.action" placeholder="Ex. rappelé, transmis au service facturation" /></label>
-                    <div class="actions">
-                      <button class="primary" [disabled]="!pret(i, fo)" (click)="enregistrer(i, fo)">{{ i.analyse ? 'Enregistrer la modification' : 'Enregistrer l\\'analyse' }}</button>
-                      @if (i.analyse) { <button class="ghost" (click)="edition.set(null)">Annuler</button> }
-                      @if (!pret(i, fo)) { <span class="sub">{{ manque(i, fo) }}</span> }
-                    </div>
-                  }
-                } @else { <p class="sub">Pas encore analysé.</p> }
-              </section>
-            }
-          </div>
-          @if (auth.peut('lancements.consulter')) {
-            <app-fiche-entree [entreeId]="ouverte()!" (fermer)="fermer()" />
-          }
-        </div>
-      }
     }
 
     @if (onglet() === 'arborescence') {
       <div class="card filtres">
         <label class="field">Campagne
-          <select [ngModel]="arbreCampagne()" (ngModelChange)="arbreCampagne.set($event); chargerArbre()">
+          <select [ngModel]="arbreCampagne()" (ngModelChange)="arbreCampagne.set($event); chargerSources()">
             <option [ngValue]="null">— Choisir —</option>
             @for (c of options().campagnes; track c.id) { <option [ngValue]="c.id">{{ c.nom }}</option> }
           </select></label>
         <label class="field">Indicateur
-          <select [ngModel]="arbreIndicateur()" (ngModelChange)="arbreIndicateur.set($event); chargerArbre()">
+          <select [ngModel]="arbreIndicateur()" (ngModelChange)="arbreIndicateur.set($event); chargerSources()">
             @for (i of indicateurs; track i) { <option [value]="i">{{ libellesInd[i] }}</option> }
           </select></label>
+        @if (peutParametrer() && sourcesCopie().length) {
+          <span class="spacer"></span>
+          <label class="field">Copier depuis (arborescence vide seulement)
+            <select [(ngModel)]="sourceCopie">
+              <option [ngValue]="null">— Choisir —</option>
+              @for (s of sourcesCopie(); track $index) { <option [ngValue]="s">{{ s.campagne }} · {{ libellesInd[s.indicateur] }} ({{ s.options }} options)</option> }
+            </select></label>
+          <button [disabled]="!sourceCopie" (click)="copier()">Copier</button>
+        }
       </div>
       @if (arbreCampagne()) {
         <div class="card">
           <h2>{{ nomCampagne(arbreCampagne()!) }} · {{ libellesInd[arbreIndicateur()] }}</h2>
-          <p class="sub">4 niveaux de listes liées. Les analyses déjà faites gardent leurs libellés si vous renommez ou supprimez une option.</p>
-          @if (!arbre().length) {
-            <p class="empty">Aucune cause définie.</p>
-            @if (peutParametrer() && sourcesCopie().length) {
-              <div class="copie">
-                <label class="field">Copier depuis
-                  <select [(ngModel)]="sourceCopie">
-                    <option [ngValue]="null">— Choisir —</option>
-                    @for (s of sourcesCopie(); track $index) { <option [ngValue]="s">{{ s.campagne }} · {{ libellesInd[s.indicateur] }} ({{ s.options }} options)</option> }
-                  </select></label>
-                <button [disabled]="!sourceCopie" (click)="copier()">Copier</button>
-              </div>
-            }
-          }
-          <ul class="arbre">
-            @for (n of arbre(); track n.id) { <ng-container *ngTemplateOutlet="noeud; context: { $implicit: n }" /> }
-          </ul>
-          @if (peutParametrer()) {
-            <div class="ajout"><input [(ngModel)]="nouveaux['racine']" placeholder="Nouvelle cause de niveau 1" (keyup.enter)="ajouter(null)" />
-              <button (click)="ajouter(null)" [disabled]="!nouveaux['racine']?.trim()">Ajouter</button></div>
-          } @else if (!campagneGeree()) { <p class="sub">Lecture seule : cette arborescence se modifie depuis le site qui gère la campagne, avec le droit de paramétrage.</p> }
+          <p class="sub">Jusqu'à 5 niveaux de listes liées. Les analyses déjà faites gardent leurs libellés si vous renommez, déplacez ou supprimez une option.
+            @if (!peutParametrer()) { Lecture seule@if (auth.peut('causes.parametrer')) { : la campagne est gérée par un autre site } . }</p>
+          <app-arbre-causes [campagneId]="arbreCampagne()!" [indicateur]="arbreIndicateur()" [editable]="peutParametrer()" [version]="versionArbre()" />
         </div>
       }
-      <ng-template #noeud let-n>
-        <li>
-          <div class="ligne-arbre">
-            <span class="niv">N{{ n.niveau }}</span>
-            @if (renomme() === n.id) {
-              <input [(ngModel)]="libelleRenomme" (keyup.enter)="renommer(n)" />
-              <button (click)="renommer(n)">OK</button><button class="ghost" (click)="renomme.set(null)">Annuler</button>
-            } @else {
-              <span class="lib">{{ n.libelle }}</span>
-              @if (peutParametrer()) {
-                <button class="ghost" (click)="renomme.set(n.id); libelleRenomme = n.libelle">Renommer</button>
-                @if (n.niveau < 4) { <button class="ghost" (click)="ajoutSous.set(n.id)">Ajouter dessous</button> }
-                <button class="ghost danger" (click)="supprimer(n)">Supprimer</button>
-              }
-            }
-          </div>
-          @if (ajoutSous() === n.id) {
-            <div class="ajout"><input [(ngModel)]="nouveaux[n.id]" [placeholder]="'Cause de niveau ' + (n.niveau + 1) + ' sous « ' + n.libelle + ' »'" (keyup.enter)="ajouter(n)" />
-              <button (click)="ajouter(n)" [disabled]="!nouveaux[n.id]?.trim()">Ajouter</button><button class="ghost" (click)="ajoutSous.set(null)">Annuler</button></div>
-          }
-          @if (n.enfants.length) {
-            <ul>@for (e of n.enfants; track e.id) { <ng-container *ngTemplateOutlet="noeud; context: { $implicit: e }" /> }</ul>
-          }
-        </li>
-      </ng-template>
     }
     </div>
   `,
@@ -256,27 +168,22 @@ export class Causes {
   compteurs = signal<Record<string, number>>({});
   pagination = signal({ page: 1, pages: 1, total: 0, taille: 10 });
   charge = signal(false);
-  ouverte = signal<number | null>(null);
-  detail = signal<any>(null);
-  edition = signal<string | null>(null);
-  formulaires: Record<string, Formulaire> = {};
+  ouverte = signal<number | null>(null); // client dont on revient : sa ligne reste surlignée
+  private route = inject(ActivatedRoute);
+  private router = inject(Router);
   // Arborescence
   arbreCampagne = signal<number | null>(null);
   arbreIndicateur = signal('DSAT');
-  arbre = signal<Noeud[]>([]);
+  versionArbre = signal(0);
   sourcesCopie = signal<any[]>([]);
   sourceCopie: any = null;
-  renomme = signal<number | null>(null);
-  libelleRenomme = '';
-  ajoutSous = signal<number | null>(null);
-  nouveaux: Record<string | number, string> = {};
 
   peutAnalyser = computed(() => this.auth.peut('causes.analyser'));
   onglets = computed(() => {
     const o: [Onglet, string][] = [];
     if (this.auth.peut('causes.analyser')) o.push(['a_analyser', 'À analyser']);
     if (this.auth.peut('causes.consulter', 'causes.analyser')) o.push(['analysees', 'Analysées']);
-    o.push(['arborescence', 'Arborescence des causes']);
+    if (this.auth.peut('causes.arborescence')) o.push(['arborescence', 'Arborescence des causes']);
     return o;
   });
   lancementsFiltres = computed(() => this.options().lancements.filter((l) => !this.f().campagne || '' + l.campagne_id === this.f().campagne));
@@ -286,14 +193,22 @@ export class Causes {
     return INDICATEURS.map((cle) => ({ cle, libelle: 'Analyses ' + LIBELLES_IND[cle], n: c[cle] ?? 0 }));
   });
   campagneGeree = computed(() => !!this.options().campagnes.find((c) => c.id === this.arbreCampagne())?.gere);
-  peutParametrer = computed(() => this.campagneGeree());
+  peutParametrer = computed(() => this.auth.peut('causes.parametrer') && this.campagneGeree());
 
   constructor() {
     this.http.get<any>('/api/causes/filtres').subscribe({
       next: (o) => {
         this.options.set(o);
-        this.onglet.set(this.onglets()[0][0]);
-        if (this.onglet() !== 'arborescence') this.charger();
+        if (!this.onglets().length) return;
+        // La liste revient telle qu'on l'avait laissée (filtres, badge, page, client ouvert) : tout est dans l'adresse
+        const q = this.route.snapshot.queryParamMap;
+        const voulu = q.get('onglet') as Onglet | null;
+        this.onglet.set(this.onglets().some((x) => x[0] === voulu) ? voulu! : this.onglets()[0][0]);
+        this.f.set({ campagne: q.get('campagne') ?? '', lancement: q.get('lancement') ?? '', du: q.get('du') ?? '', au: q.get('au') ?? '' });
+        this.choix.set(q.get('choix'));
+        this.ouverte.set(q.get('ouverte') ? Number(q.get('ouverte')) : null);
+        if (this.onglet() === 'arborescence') this.preparerArbre();
+        else this.charger(Number(q.get('page') ?? 1));
       },
       error: (e) => this.erreur.set(messageErreur(e)),
     });
@@ -308,12 +223,42 @@ export class Causes {
     this.charge.set(false);
     this.onglet.set(o);
     this.choix.set(null);
-    this.fermer();
+    this.ouverte.set(null);
     this.message.set('');
     if (o === 'arborescence') {
-      if (!this.arbreCampagne() && this.options().campagnes.length) this.arbreCampagne.set(this.options().campagnes[0].id);
-      this.chargerArbre();
+      this.preparerArbre();
+      this.memoriser(1);
     } else this.charger();
+  }
+
+  private preparerArbre() {
+    if (!this.arbreCampagne() && this.options().campagnes.length) this.arbreCampagne.set(this.options().campagnes[0].id);
+    this.chargerSources();
+  }
+
+  /** Contexte de la liste dans l'adresse, sans recharger la page. */
+  private contexte(page: number): Record<string, string | number> {
+    const f = this.f();
+    const c: Record<string, string | number> = { onglet: this.onglet() };
+    for (const [k, v] of Object.entries(f)) if (v) c[k] = v;
+    if (this.choix()) c['choix'] = this.choix()!;
+    if (page > 1) c['page'] = page;
+    return c;
+  }
+
+  private memoriser(page: number) {
+    const q: Record<string, string | number> = { ...this.contexte(page) };
+    if (this.ouverte()) q['ouverte'] = this.ouverte()!;
+    this.router.navigate([], { queryParams: q, replaceUrl: true });
+  }
+
+  /** Un clic ouvre la page d'analyse du client ; Ctrl/Cmd ou clic molette, dans un nouvel onglet. */
+  ouvrir(eid: number, ev: MouseEvent) {
+    if (ev.type === 'auxclick' && ev.button !== 1) return;
+    if (window.getSelection()?.toString()) return;
+    const arbre = this.router.createUrlTree(['/causes/clients', eid], { queryParams: this.contexte(this.pagination().page) });
+    if (ev.ctrlKey || ev.metaKey || ev.button === 1) window.open(this.router.serializeUrl(arbre), '_blank');
+    else this.router.navigateByUrl(arbre);
   }
 
   filtrer(changement: Partial<{ campagne: string; lancement: string; du: string; au: string }>) {
@@ -351,6 +296,7 @@ export class Causes {
         this.compteurs.set(r.compteurs);
         this.pagination.set(r);
         this.charge.set(true);
+        this.memoriser(r.page);
       },
       error: (e) => this.erreur.set(messageErreur(e)),
     });
@@ -371,157 +317,29 @@ export class Causes {
     }
   }
 
-  // --- Analyse d'une entrée --------------------------------------------------------------
-
-  ouvrir(eid: number) {
-    this.ouverte.set(eid);
-    this.edition.set(null);
-    this.message.set('');
-    this.chargerDetail(eid, true);
-  }
-
-  fermer() {
-    this.ouverte.set(null);
-    this.detail.set(null);
-  }
-
-  private chargerDetail(eid: number, defiler = false) {
-    this.http.get<any>(`/api/causes/entrees/${eid}`).subscribe({
-      next: (d) => {
-        this.formulaires = {};
-        for (const i of d.indicateurs) if (!i.analyse) this.formulaires[i.indicateur] = { choix: [], commentaire: '', action: '' };
-        this.detail.set(d);
-        if (defiler) setTimeout(() => document.getElementById('analyse')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-      },
-      error: (e) => this.erreur.set(messageErreur(e)),
-    });
-  }
-
-  /** Listes à afficher : le niveau 1, puis le niveau suivant tant que l'option choisie a une suite. */
-  niveaux(arbre: Noeud[], fo: Formulaire): Noeud[][] {
-    const res: Noeud[][] = [arbre];
-    let courant = arbre;
-    for (const id of fo.choix) {
-      const o = courant.find((x) => x.id === id);
-      if (!o || !o.enfants.length) break;
-      res.push(o.enfants);
-      courant = o.enfants;
-    }
-    return res;
-  }
-
-  choisirNiveau(fo: Formulaire, k: number, id: number | null) {
-    fo.choix = [...fo.choix.slice(0, k), id];
-  }
-
-  /** Chemin complet : jusqu'à une option sans suite. */
-  private cheminComplet(arbre: Noeud[], choix: (number | null)[]) {
-    let courant = arbre;
-    for (const id of choix) {
-      const o = courant.find((x) => x.id === id);
-      if (!o) return false;
-      if (!o.enfants.length) return true;
-      courant = o.enfants;
-    }
-    return false;
-  }
-
-  pret(i: any, fo: Formulaire) {
-    return !!fo.commentaire.trim() && (!i.arbre.length || this.cheminComplet(i.arbre, fo.choix));
-  }
-
-  manque(i: any, fo: Formulaire) {
-    if (i.arbre.length && !this.cheminComplet(i.arbre, fo.choix)) return 'Choisissez la cause jusqu\'au dernier niveau.';
-    return 'Le commentaire est obligatoire.';
-  }
-
-  /** Reprend l'analyse existante : les choix sont retrouvés par libellé dans l'arborescence actuelle. */
-  modifier(i: any) {
-    const choix: number[] = [];
-    let courant: Noeud[] = i.arbre;
-    for (const lib of i.analyse.causes) {
-      const o = courant.find((x) => x.libelle === lib);
-      if (!o) break;
-      choix.push(o.id);
-      courant = o.enfants;
-    }
-    this.formulaires[i.indicateur] = { choix, commentaire: i.analyse.commentaire, action: i.analyse.action ?? '' };
-    this.edition.set(i.indicateur);
-  }
-
-  async enregistrer(i: any, fo: Formulaire) {
-    this.erreur.set('');
-    const corps = { indicateur: i.indicateur, options: fo.choix.filter((x) => x !== null), commentaire: fo.commentaire, action: fo.action || null };
-    try {
-      if (i.analyse) await firstValueFrom(this.http.put(`/api/causes/analyses/${i.analyse.id}`, corps));
-      else await firstValueFrom(this.http.post(`/api/causes/entrees/${this.ouverte()}/analyses`, corps));
-      this.message.set(`Analyse ${i.indicateur} enregistrée pour le client #${this.ouverte()}.`);
-      this.edition.set(null);
-      this.chargerDetail(this.ouverte()!);
-      this.charger(this.pagination().page);
-    } catch (e) {
-      this.erreur.set(messageErreur(e));
-    }
-  }
-
   // --- Arborescence ----------------------------------------------------------------------
 
-  chargerArbre() {
+  chargerSources() {
+    this.versionArbre.update((v) => v + 1);
+    if (!this.peutParametrer()) return;
     const cid = this.arbreCampagne();
-    this.renomme.set(null);
-    this.ajoutSous.set(null);
-    if (!cid) return;
-    this.http.get<Noeud[]>('/api/causes/arborescence', { params: { campagne_id: cid, indicateur: this.arbreIndicateur() } }).subscribe({
-      next: (a) => this.arbre.set(a),
-      error: (e) => this.erreur.set(messageErreur(e)),
-    });
-    if (this.peutParametrer()) {
-      this.http.get<any[]>('/api/causes/arborescences').subscribe((s) =>
-        this.sourcesCopie.set(s.filter((x) => !(x.campagne_id === cid && x.indicateur === this.arbreIndicateur()))));
-    }
+    this.http.get<any[]>('/api/causes/arborescences').subscribe((s) =>
+      this.sourcesCopie.set(s.filter((x) => !(x.campagne_id === cid && x.indicateur === this.arbreIndicateur()))));
   }
 
-  private async agir(appel: Promise<unknown>, message: string) {
+  async copier() {
+    const s = this.sourceCopie;
+    if (!s) return;
     this.erreur.set('');
     try {
-      await appel;
-      this.message.set(message);
-      this.chargerArbre();
+      await firstValueFrom(this.http.post('/api/causes/arborescence/copier', {
+        source_campagne_id: s.campagne_id, source_indicateur: s.indicateur, campagne_id: this.arbreCampagne(), indicateur: this.arbreIndicateur(),
+      }));
+      this.message.set(`Arborescence copiée depuis ${s.campagne} · ${s.indicateur}.`);
+      this.sourceCopie = null;
+      this.chargerSources();
     } catch (e) {
       this.erreur.set(messageErreur(e));
     }
-  }
-
-  ajouter(parent: Noeud | null) {
-    const cle = parent ? parent.id : 'racine';
-    const libelle = (this.nouveaux[cle] ?? '').trim();
-    if (!libelle) return;
-    this.nouveaux[cle] = '';
-    this.agir(firstValueFrom(this.http.post('/api/causes/options', {
-      campagne_id: this.arbreCampagne(), indicateur: this.arbreIndicateur(), parent_id: parent?.id ?? null, libelle,
-    })), `« ${libelle} » ajouté.`);
-  }
-
-  renommer(n: Noeud) {
-    this.agir(firstValueFrom(this.http.patch(`/api/causes/options/${n.id}`, { libelle: this.libelleRenomme })), 'Option renommée.');
-  }
-
-  supprimer(n: Noeud) {
-    const compter = (x: Noeud): number => 1 + x.enfants.reduce((s, e) => s + compter(e), 0);
-    const total = compter(n);
-    const texte = total > 1
-      ? `Supprimer « ${n.libelle} » et les ${total - 1} options qui en dépendent aux niveaux inférieurs ?`
-      : `Supprimer « ${n.libelle} » ?`;
-    if (!confirm(texte + '\nLes analyses déjà faites gardent leurs libellés.')) return;
-    this.agir(firstValueFrom(this.http.delete(`/api/causes/options/${n.id}`)), `${total} option(s) supprimée(s).`);
-  }
-
-  copier() {
-    const s = this.sourceCopie;
-    if (!s) return;
-    this.agir(firstValueFrom(this.http.post('/api/causes/arborescence/copier', {
-      source_campagne_id: s.campagne_id, source_indicateur: s.indicateur, campagne_id: this.arbreCampagne(), indicateur: this.arbreIndicateur(),
-    })), `Arborescence copiée depuis ${s.campagne} · ${s.indicateur}.`);
-    this.sourceCopie = null;
   }
 }

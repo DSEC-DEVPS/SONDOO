@@ -656,14 +656,14 @@ class IndicateurMensuel(Base):
 
 class CauseOption(Base):
     """Option de l'arborescence des causes d'insatisfaction : une arborescence par campagne et par indicateur
-    (DSAT, NPS, FCR), sur 4 niveaux de listes liées (le niveau 1 n'a pas de parent)."""
+    (DSAT, NPS, FCR), sur 5 niveaux de listes liées (le niveau 1 n'a pas de parent)."""
 
     __tablename__ = "cause_option"
     id: Mapped[int] = mapped_column(primary_key=True)
     campagne_id: Mapped[int] = mapped_column(ForeignKey("campagne.id"), index=True)
     indicateur: Mapped[str] = mapped_column(String(10))  # DSAT | NPS | FCR
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("cause_option.id"), index=True)
-    niveau: Mapped[int] = mapped_column(Integer)  # 1 à 4
+    niveau: Mapped[int] = mapped_column(Integer)  # 1 à 5
     libelle: Mapped[str] = mapped_column(String(200))
     ordre: Mapped[int] = mapped_column(Integer, default=0)
 
@@ -682,6 +682,7 @@ class AnalyseCause(Base):
     niveau2: Mapped[str | None] = mapped_column(String(200))
     niveau3: Mapped[str | None] = mapped_column(String(200))
     niveau4: Mapped[str | None] = mapped_column(String(200))
+    niveau5: Mapped[str | None] = mapped_column(String(200))
     commentaire: Mapped[str] = mapped_column(Text)
     action: Mapped[str | None] = mapped_column(String(500))  # action menée auprès du client
     auteur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))

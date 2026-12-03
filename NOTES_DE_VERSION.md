@@ -1,11 +1,11 @@
 # SONDOO – Notes de version : évolutions de novembre 2026
 
 Livraison unique regroupant sept chantiers, faite sur le code reçu (`SONDOO.zip`).
-Migrations : **0005 à 0011**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
+Migrations : **0005 à 0012**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
 Sauvegardez la base avant de mettre à jour.
 
 Vérifications faites :
-- **Tests automatiques** : 138 tests passent, contre 63 au départ.
+- **Tests automatiques** : 140 tests passent, contre 63 au départ.
 - **Migrations sur MariaDB 10.11** :
   - la base de départ est au schéma reçu (0004), avec un lancement validé par l'ancien code ;
   - les migrations ont été appliquées, annulées, puis réappliquées ;
@@ -233,6 +233,29 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 - **Raccourci « Mois »** dans les filtres : il règle la période du 1er au dernier jour du mois. « Tout le tableau de bord » donne alors l'équivalent complet de l'ancien rapport, dans le périmètre de chacun.
 - **Boutons d'export** regroupés en haut à droite de la page, sous « Exporter en Excel, selon les filtres » : « Tout le tableau de bord » et « Sondages complets » (avec l'option « contrôles terminés seulement » juste dessous). Les filtres ne portent plus que les filtres.
 - **Libérer l'outil** : en mode « Exporter puis libérer », l'écran Conservation rappelle que seuls les indicateurs mensuels resteront calculables, et recommande de faire « Tout le tableau de bord » sur chaque mois concerné avant de supprimer.
+
+---
+
+## Causes d'insatisfaction : page d'analyse, arbre à 5 niveaux (demande du 3 décembre, suite)
+
+**Page d'analyse dédiée**
+- Un clic sur un client (« À analyser » ou « Analysées ») ouvre la page « Analyse du client #N », à son adresse propre ; Ctrl ou clic molette l'ouvre dans un nouvel onglet.
+- « ‹ Retour à la liste » ramène à l'onglet, aux filtres, au badge et à la page d'où l'on venait ; la ligne du client reste surlignée.
+- Une fois tous ses indicateurs analysés, le bouton **« Client suivant à analyser »** ouvre le suivant de la même liste filtrée, avec le nombre de clients restants.
+
+**Arborescences à 5 niveaux** : 5 listes liées dans l'analyse, colonne « Cause niveau 5 » dans l'export (**migration 0012**).
+
+**Onglet « Arborescence des causes »**, repris des arborescences BI de QUALITUS :
+- arbre dépliable, ouvert replié au niveau 1, badge de niveau et nombre de sous-options, « Tout déplier » / « Tout replier » ;
+- sélection en cascade (niveau 1, puis sa suite…) : l'arbre se concentre sur la branche choisie, avec son chemin ;
+- recherche dans la branche choisie (ou tout l'arbre), sans majuscules ni accents, texte trouvé surligné, nombre de résultats ;
+- actions sur place : ＋ sous-option (niveau et parent déduits), ✎ renommer, 🗑 supprimer (nombre de sous-options annoncé) ;
+- glisser-déposer par la poignée ⠿ : sous une autre option ou au niveau 1 ; refusé sous elle-même, sous une de ses sous-options ou au-delà du niveau 5 ; confirmation, niveaux recalculés par le serveur.
+
+**Droits**
+- Nouveau : **Voir l'onglet « Arborescence des causes »** (gestionnaire, responsable). Sans lui, l'onglet n'apparaît pas, même avec le droit de création.
+- « Paramétrer » devient **Créer et modifier l'arborescence des causes et ses options** (gestionnaire, campagnes de son site) : il ajoute les boutons d'action.
+- Le formulaire d'analyse propose toujours les listes à qui a le droit « Analyser ».
 
 ---
 

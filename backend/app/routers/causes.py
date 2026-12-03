@@ -34,7 +34,9 @@ def _un_des(*codes: str):
 
 
 lecteurs = _un_des("causes.consulter", "causes.analyser")
-tous = _un_des("causes.consulter", "causes.analyser", "causes.parametrer")
+tous = _un_des("causes.consulter", "causes.analyser", "causes.arborescence", "causes.parametrer")
+# L'onglet Arborescence ne s'affiche qu'avec ce droit ; le droit de paramétrage ajoute les actions
+voir_arbre = permission("causes.arborescence")
 
 
 def _filtres(db: Session, u: Utilisateur, campagne_id: int | None, lancement_id: int | None, du: date | None,
@@ -92,9 +94,21 @@ def a_analyser(campagne_id: int | None = None, lancement_id: int | None = None, 
             "lignes": [{**_client(db, u, x), "restants": sorted(x["restants"])} for x in lignes]}
 
 
+@router.get("/a-analyser/suivant")
+def suivant(apres: int, campagne_id: int | None = None, lancement_id: int | None = None, du: date | None = None,
+            au: date | None = None, categorie: str | None = None, db: Session = Depends(get_db),
+            u: Utilisateur = Depends(analystes)):
+    """Client suivant à analyser, dans l'ordre et avec les filtres de la liste d'où l'on vient."""
+    toutes = c.clients(db, _filtres(db, u, campagne_id, lancement_id, du, au))
+    restants, _ = c.a_analyser(toutes)
+    if categorie:
+        restants = [x for x in restants if categorie in x["restants"].values()]
+    return {"entree_id": c.suivant(restants, toutes, apres), "restants": len([x for x in restants if x["entree"].id != apres])}
+
+
 def _analyse(a: AnalyseCause, noms: dict) -> dict:
     return {"id": a.id, "indicateur": a.indicateur, "valeur": a.valeur,
-            "causes": [n for n in (a.niveau1, a.niveau2, a.niveau3, a.niveau4) if n],
+            "causes": [n for n in (a.niveau1, a.niveau2, a.niveau3, a.niveau4, a.niveau5) if n],
             "commentaire": a.commentaire, "action": a.action, "auteur": noms.get(a.auteur_id), "cree_le": a.cree_le,
             "modifie_par": noms.get(a.modifie_par), "modifie_le": a.modifie_le}
 
@@ -132,13 +146,14 @@ def exporter(campagne_id: int | None = None, lancement_id: int | None = None, du
              u: Utilisateur = Depends(lecteurs)):
     noms = {x.id: x.nom for x in db.scalars(select(Utilisateur))}
     entetes = ["Date du sondage", "Campagne", "Lancement", "Ligne", "Numéro", "Agent sondeur", "Indicateur",
-               "Réponse du client", "Cause niveau 1", "Cause niveau 2", "Cause niveau 3", "Cause niveau 4", "Commentaire",
+               "Réponse du client", "Cause niveau 1", "Cause niveau 2", "Cause niveau 3", "Cause niveau 4", "Cause niveau 5",
+               "Commentaire",
                "Action menée auprès du client", "Analysé par", "Analysé le", "Modifié par", "Modifié le", "Verbatim"]
     lignes = []
     for x, a in _analysees(db, u, campagne_id, lancement_id, du, au, indicateur):
         e = x["entree"]
         lignes.append([e.final_le, x["campagne"].nom, f"#{x['lancement'].id}", e.ligne, masquer(db, e.numero, u), x["agent"],
-                       a.indicateur, a.valeur, a.niveau1, a.niveau2, a.niveau3, a.niveau4, a.commentaire, a.action,
+                       a.indicateur, a.valeur, a.niveau1, a.niveau2, a.niveau3, a.niveau4, a.niveau5, a.commentaire, a.action,
                        noms.get(a.auteur_id), a.cree_le, noms.get(a.modifie_par), a.modifie_le, x["verbatim"]])
     contenu, _ = fichiers.classeur({"Analyses de causes": (entetes, lignes)})
     journaliser(db, u.id, "cause.exporter", "causes", apres={"lignes": len(lignes), "indicateur": indicateur,
@@ -234,13 +249,13 @@ def _indicateur(ind: str) -> str:
 
 
 @router.get("/arborescence")
-def arborescence(campagne_id: int, indicateur: str, db: Session = Depends(get_db), u: Utilisateur = Depends(tous)):
+def arborescence(campagne_id: int, indicateur: str, db: Session = Depends(get_db), u: Utilisateur = Depends(voir_arbre)):
     _campagne(db, u, campagne_id, gestion=False)
     return c.arbre(db, campagne_id, _indicateur(indicateur))
 
 
 @router.get("/arborescences")
-def arborescences(db: Session = Depends(get_db), u: Utilisateur = Depends(parametreurs)):
+def arborescences(db: Session = Depends(get_db), u: Utilisateur = Depends(voir_arbre)):
     """Arborescences existantes du périmètre (pour « Copier depuis… ») avec leur nombre d'options."""
     visibles = perimetre.campagnes_visibles(db, u)
     stmt = (select(CauseOption.campagne_id, CauseOption.indicateur, func.count()).group_by(CauseOption.campagne_id,
@@ -320,6 +335,28 @@ def supprimer_option(oid: int, db: Session = Depends(get_db), u: Utilisateur = D
     journaliser(db, u.id, "cause.option.supprimer", f"campagne:{cid}", avant={**avant, "options": n})
     db.commit()
     return {"supprimees": n}
+
+
+class DeplacerIn(BaseModel):
+    parent_id: int | None = None
+
+
+@router.put("/options/{oid}/deplacer")
+def deplacer_option(oid: int, data: DeplacerIn, db: Session = Depends(get_db), u: Utilisateur = Depends(parametreurs)):
+    """Glisser-déposer : l'option et sa branche passent sous une autre option, ou au niveau 1."""
+    o = db.get(CauseOption, oid)
+    if o is None:
+        raise HTTPException(404, "Option introuvable.")
+    _campagne(db, u, o.campagne_id, gestion=True)
+    parent = db.get(CauseOption, data.parent_id) if data.parent_id is not None else None
+    if data.parent_id is not None and parent is None:
+        raise HTTPException(404, "Option de destination introuvable.")
+    avant = {"parent_id": o.parent_id, "niveau": o.niveau}
+    n = c.deplacer(db, o, parent)
+    journaliser(db, u.id, "cause.option.deplacer", f"campagne:{o.campagne_id}", avant={"libelle": o.libelle, **avant},
+                apres={"parent_id": o.parent_id, "niveau": o.niveau, "options": n})
+    db.commit()
+    return {"deplacees": n, "niveau": o.niveau}
 
 
 class CopieIn(BaseModel):

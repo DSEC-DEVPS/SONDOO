@@ -4,7 +4,7 @@
   NPS de 0 à 6 (détracteur), FCR « Non » (non résolu au 1er contact).
 - L'analyse porte sur un indicateur d'une entrée (DSAT, NPS ou FCR) : un client à la fois en DSAT et en FCR « Non »
   a deux analyses indépendantes.
-- L'arborescence des causes est propre à une campagne et à un indicateur, sur 4 niveaux de listes liées ; les
+- L'arborescence des causes est propre à une campagne et à un indicateur, sur 5 niveaux de listes liées ; les
   libellés choisis sont recopiés sur l'analyse.
 """
 from collections import defaultdict
@@ -19,7 +19,7 @@ from . import reporting
 from .audit import journaliser
 
 INDICATEURS = ("DSAT", "NPS", "FCR")
-NIVEAUX = 4
+NIVEAUX = 5
 
 # Catégorie alarmante → indicateur analysé et libellé du badge
 CATEGORIES = {
@@ -88,6 +88,17 @@ def clients(db: Session, f: reporting.Filtres) -> list[dict]:
     return res
 
 
+def suivant(restants: list[dict], toutes: list[dict], courant: int) -> int | None:
+    """Client à analyser qui suit `courant` dans l'ordre de la liste (ou le premier si `courant` n'y figure plus)."""
+    ordre = [x["entree"].id for x in toutes]
+    ids = [x["entree"].id for x in restants if x["entree"].id != courant]
+    if courant not in ordre:
+        return ids[0] if ids else None
+    rang = ordre.index(courant)
+    apres = [i for i in ids if ordre.index(i) > rang]
+    return (apres or ids or [None])[0]
+
+
 def a_analyser(lignes: list[dict]) -> tuple[list[dict], dict[str, int]]:
     """Clients ayant encore un indicateur alarmant sans analyse, et le nombre de clients par catégorie (badges)."""
     restants, compteurs = [], {k: 0 for k in CATEGORIES}
@@ -130,6 +141,44 @@ def descendants(db: Session, o: CauseOption) -> list[int]:
         res.append(i)
         pile += enfants[i]
     return res
+
+
+def profondeur(db: Session, o: CauseOption) -> int:
+    """Nombre de niveaux de la branche qui part de o (1 si o n'a pas de sous-option)."""
+    tous = options(db, o.campagne_id, o.indicateur)
+    enfants = defaultdict(list)
+    for x in tous:
+        enfants[x.parent_id].append(x)
+
+    def p(x: CauseOption) -> int:
+        return 1 + max((p(e) for e in enfants[x.id]), default=0)
+
+    return p(o)
+
+
+def deplacer(db: Session, o: CauseOption, parent: CauseOption | None) -> int:
+    """Place o (et sa branche) sous parent, ou au niveau 1. Refuse une boucle et le dépassement du dernier niveau ;
+    recalcule le niveau de toute la branche. Renvoie le nombre d'options déplacées."""
+    if parent is not None:
+        if parent.campagne_id != o.campagne_id or parent.indicateur != o.indicateur:
+            raise HTTPException(400, "On ne déplace une option que dans sa propre arborescence.")
+        if parent.id in descendants(db, o):
+            raise HTTPException(400, "Une option ne peut pas aller sous elle-même ni sous une de ses sous-options.")
+    nouveau = (parent.niveau + 1) if parent else 1
+    if nouveau + profondeur(db, o) - 1 > NIVEAUX:
+        raise HTTPException(400, f"Ce déplacement dépasserait le niveau {NIVEAUX}.")
+    cible = parent.id if parent else None
+    if any(x.libelle.casefold() == o.libelle.casefold() and x.id != o.id and x.parent_id == cible
+           for x in options(db, o.campagne_id, o.indicateur)):
+        raise HTTPException(409, f"« {o.libelle} » existe déjà à cet endroit.")
+    ecart = nouveau - o.niveau
+    ids = descendants(db, o)
+    for x in options(db, o.campagne_id, o.indicateur):
+        if x.id in ids:
+            x.niveau += ecart
+    freres = [x.ordre for x in options(db, o.campagne_id, o.indicateur) if x.parent_id == cible and x.id != o.id]
+    o.parent_id, o.ordre = cible, max(freres, default=0) + 1
+    return len(ids)
 
 
 def supprimer_option(db: Session, o: CauseOption) -> int:
@@ -186,7 +235,7 @@ def enregistrer(db: Session, u: Utilisateur, entree_id: int, campagne_id: int, i
     if not (commentaire or "").strip():
         raise HTTPException(400, "Le commentaire de l'analyse est obligatoire.")
     libelles = chemin(db, campagne_id, indicateur, ids) + [None] * NIVEAUX
-    champs = {"niveau1": libelles[0], "niveau2": libelles[1], "niveau3": libelles[2], "niveau4": libelles[3],
+    champs = {**{f"niveau{k + 1}": libelles[k] for k in range(NIVEAUX)},
               "commentaire": commentaire.strip(), "action": (action or "").strip()[:500] or None}
     if existante is None:
         a = AnalyseCause(entree_id=entree_id, indicateur=indicateur, valeur=(valeur or "")[:100] or None,
