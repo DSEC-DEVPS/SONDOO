@@ -57,9 +57,61 @@ def _u(u: Utilisateur) -> dict:
             "objectif_jour": u.objectif_jour, "doit_changer_mdp": u.doit_changer_mdp}
 
 
+consulter_comptes = permission("admin.utilisateurs_consulter")
+
+
+def _site_impose(db: Session, moi: Utilisateur) -> int | None:
+    """Site auquel l'utilisateur est limité (le sien) ; None pour la vision globale."""
+    return None if perimetre.vision_globale(db, moi) else moi.site_id
+
+
 @router.get("/utilisateurs")
-def lister_utilisateurs(db: Session = Depends(get_db), _=Depends(permission("admin.utilisateurs_consulter"))):
-    return [_u(u) for u in db.scalars(select(Utilisateur).order_by(Utilisateur.role, Utilisateur.nom))]
+def lister_utilisateurs(db: Session = Depends(get_db), moi: Utilisateur = Depends(consulter_comptes)):
+    stmt = select(Utilisateur).order_by(Utilisateur.role, Utilisateur.nom)
+    if (site := _site_impose(db, moi)) is not None:
+        stmt = stmt.where(Utilisateur.site_id == site)
+    return [_u(u) for u in db.scalars(stmt)]
+
+
+@router.get("/utilisateurs/page")
+def page_utilisateurs(recherche: str | None = None, site_id: int | None = None, profil: str | None = None,
+                      equipe_id: int | None = None, etat: str | None = None, page: int = 1, taille: int = 20,
+                      db: Session = Depends(get_db), moi: Utilisateur = Depends(consulter_comptes)):
+    """Comptes du périmètre (son site, ou tous pour la vision globale) : recherche, filtres, pagination."""
+    taille = max(1, min(taille, 100))
+    stmt = select(Utilisateur)
+    if (site := _site_impose(db, moi)) is not None:
+        stmt = stmt.where(Utilisateur.site_id == site)
+    elif site_id:
+        stmt = stmt.where(Utilisateur.site_id == site_id)
+    if recherche and recherche.strip():
+        motif = f"%{recherche.strip()}%"
+        stmt = stmt.where(Utilisateur.login.ilike(motif) | Utilisateur.nom.ilike(motif) | Utilisateur.matricule.ilike(motif))
+    if profil:
+        stmt = stmt.where(func.coalesce(Utilisateur.profil, Utilisateur.role) == profil)
+    if equipe_id == 0:
+        stmt = stmt.where(Utilisateur.equipe_id.is_(None))
+    elif equipe_id:
+        stmt = stmt.where(Utilisateur.equipe_id == equipe_id)
+    if etat == "actif":
+        stmt = stmt.where(Utilisateur.actif.is_(True), Utilisateur.verrouille.is_(False))
+    elif etat == "verrouille":
+        stmt = stmt.where(Utilisateur.verrouille.is_(True))
+    elif etat == "desactive":
+        stmt = stmt.where(Utilisateur.actif.is_(False))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    pages = max(1, -(-total // taille))
+    page = max(1, min(page, pages))
+    lignes = db.scalars(stmt.order_by(Utilisateur.nom, Utilisateur.id).offset((page - 1) * taille).limit(taille))
+    return {"total": total, "page": page, "pages": pages, "taille": taille, "lignes": [_u(u) for u in lignes]}
+
+
+@router.get("/utilisateurs/{uid}")
+def lire_utilisateur(uid: int, db: Session = Depends(get_db), moi: Utilisateur = Depends(consulter_comptes)):
+    u = db.get(Utilisateur, uid) or _404()
+    if (site := _site_impose(db, moi)) is not None and u.site_id != site:
+        raise HTTPException(403, "Ce compte appartient à un autre site.")
+    return _u(u)
 
 
 def _verifier_compte(db: Session, data: UtilisateurIn, moi: Utilisateur, cible: Utilisateur | None = None) -> None:
@@ -73,6 +125,11 @@ def _verifier_compte(db: Session, data: UtilisateurIn, moi: Utilisateur, cible: 
         if cible is not None and cible.id == moi.id and (
                 data.role != cible.role or (data.profil or data.role) != (cible.profil or cible.role)):
             raise HTTPException(403, "Vous ne pouvez pas changer votre propre rôle ou profil.")
+    if (impose := _site_impose(db, moi)) is not None:
+        # Sans vision globale : seulement les comptes de son site, et ils y restent
+        if (cible is not None and cible.site_id != impose) or (data.site_id or impose) != impose:
+            raise HTTPException(403, "Vous gérez seulement les comptes de votre site.")
+        data.site_id = impose
     data.profil = data.profil or data.role
     p = db.get(Profil, data.profil)
     if p is None or p.famille != data.role:
@@ -147,40 +204,175 @@ class EquipeIn(BaseModel):
     site_id: int | None = None
 
 
-def _e(e: Equipe) -> dict:
-    return {"id": e.id, "nom": e.nom, "superviseur_id": e.superviseur_id, "site_id": e.site_id}
+consulter_equipes = permission("admin.equipes_consulter")
+
+
+def _e(db: Session, e: Equipe) -> dict:
+    sup = db.get(Utilisateur, e.superviseur_id) if e.superviseur_id else None
+    return {"id": e.id, "nom": e.nom, "superviseur_id": e.superviseur_id, "superviseur": sup.nom if sup else None,
+            "site_id": e.site_id,
+            "agents": db.scalar(select(func.count()).select_from(Utilisateur).where(
+                Utilisateur.equipe_id == e.id, Utilisateur.role == "agent", Utilisateur.actif.is_(True)))}
+
+
+def _verifier_site_equipe(db: Session, moi: Utilisateur, site_id: int | None) -> None:
+    if (impose := _site_impose(db, moi)) is not None and site_id != impose:
+        raise HTTPException(403, "Vous gérez seulement les équipes de votre site.")
 
 
 @router.get("/equipes")
-def equipes(db: Session = Depends(get_db), _=Depends(permission("admin.equipes_consulter"))):
-    return [_e(e) for e in db.scalars(select(Equipe).order_by(Equipe.nom))]
+def equipes(site_id: int | None = None, db: Session = Depends(get_db), moi: Utilisateur = Depends(consulter_equipes)):
+    stmt = select(Equipe).order_by(Equipe.nom)
+    if (impose := _site_impose(db, moi)) is not None:
+        stmt = stmt.where(Equipe.site_id == impose)
+    elif site_id:
+        stmt = stmt.where(Equipe.site_id == site_id)
+    return [_e(db, e) for e in db.scalars(stmt)]
 
 
-def _verifier_equipe(db: Session, data: EquipeIn, eid: int | None) -> None:
+def _verifier_equipe(db: Session, data: EquipeIn, eid: int | None, moi: Utilisateur) -> None:
     site = db.get(Site, data.site_id) if data.site_id else None
     if site is None or not site.actif:
         raise HTTPException(400, "Choisissez le site de l'équipe.")
+    _verifier_site_equipe(db, moi, data.site_id)
+    if not (data.nom or "").strip():
+        raise HTTPException(400, "Le nom de l'équipe est obligatoire.")
+    if db.scalar(select(Equipe).where(Equipe.nom == data.nom.strip(), Equipe.id != (eid or -1))):
+        raise HTTPException(409, f"L'équipe « {data.nom.strip()} » existe déjà.")
     if eid is not None and db.scalar(select(Utilisateur).where(Utilisateur.equipe_id == eid,
                                                                Utilisateur.site_id != data.site_id).limit(1)):
         raise HTTPException(409, "Des membres de l'équipe sont rattachés à un autre site : changez-les d'abord de site.")
+    if data.superviseur_id is not None:
+        sup = db.get(Utilisateur, data.superviseur_id)
+        if sup is None or sup.role != "superviseur" or sup.site_id != data.site_id:
+            raise HTTPException(400, "Le superviseur doit être un compte superviseur du même site.")
+
+
+def _rattacher_superviseur(db: Session, e: Equipe) -> list[str]:
+    """Le superviseur encadre l'équipe : il y est rattaché ; une autre équipe qu'il encadrait perd son superviseur."""
+    if e.superviseur_id is None:
+        return []
+    sup = db.get(Utilisateur, e.superviseur_id)
+    liberees = []
+    for autre in db.scalars(select(Equipe).where(Equipe.superviseur_id == sup.id, Equipe.id != e.id)):
+        autre.superviseur_id = None
+        liberees.append(autre.nom)
+    sup.equipe_id = e.id
+    return liberees
 
 
 @router.post("/equipes")
 def creer_equipe(data: EquipeIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(equipes_gestion)):
-    _verifier_equipe(db, data, None)
-    e = Equipe(**data.model_dump())
+    _verifier_equipe(db, data, None, moi)
+    e = Equipe(nom=data.nom.strip(), superviseur_id=data.superviseur_id, site_id=data.site_id)
     db.add(e)
+    db.flush()
+    quittees = _rattacher_superviseur(db, e)
+    journaliser(db, moi.id, "equipe.creation", f"equipe:{e.id}", apres=_e(db, e))
     db.commit()
-    return _e(e)
+    return {**_e(db, e), "equipes_sans_superviseur": quittees}
 
 
 @router.put("/equipes/{eid}")
 def modifier_equipe(eid: int, data: EquipeIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(equipes_gestion)):
     e = db.get(Equipe, eid) or _404()
-    _verifier_equipe(db, data, eid)
-    e.nom, e.superviseur_id, e.site_id = data.nom, data.superviseur_id, data.site_id
+    _verifier_site_equipe(db, moi, e.site_id)
+    _verifier_equipe(db, data, eid, moi)
+    avant = _e(db, e)
+    ancien_sup = e.superviseur_id
+    e.nom, e.superviseur_id, e.site_id = data.nom.strip(), data.superviseur_id, data.site_id
+    if ancien_sup and ancien_sup != e.superviseur_id:
+        ancien = db.get(Utilisateur, ancien_sup)
+        if ancien and ancien.equipe_id == e.id:
+            ancien.equipe_id = None
+    quittees = _rattacher_superviseur(db, e)
+    journaliser(db, moi.id, "equipe.modification", f"equipe:{e.id}", avant=avant, apres=_e(db, e))
     db.commit()
-    return _e(e)
+    return {**_e(db, e), "equipes_sans_superviseur": quittees}
+
+
+@router.get("/equipes/agents")
+def agents_assignables(site_id: int | None = None, recherche: str | None = None, db: Session = Depends(get_db),
+                       moi: Utilisateur = Depends(equipes_gestion)):
+    """Agents actifs du site, avec leur équipe actuelle (écran d'assignation)."""
+    site_id = _site_impose(db, moi) or site_id
+    if not site_id:
+        raise HTTPException(400, "Choisissez un site.")
+    stmt = select(Utilisateur).where(Utilisateur.role == "agent", Utilisateur.actif.is_(True), Utilisateur.site_id == site_id)
+    if recherche and recherche.strip():
+        motif = f"%{recherche.strip()}%"
+        stmt = stmt.where(Utilisateur.login.ilike(motif) | Utilisateur.nom.ilike(motif) | Utilisateur.matricule.ilike(motif))
+    noms = {e.id: e.nom for e in db.scalars(select(Equipe).where(Equipe.site_id == site_id))}
+    return [{"id": u.id, "login": u.login, "nom": u.nom, "matricule": u.matricule, "equipe_id": u.equipe_id,
+             "equipe": noms.get(u.equipe_id)} for u in db.scalars(stmt.order_by(Utilisateur.nom).limit(200))]
+
+
+@router.get("/equipes/superviseurs")
+def superviseurs_du_site(site_id: int | None = None, db: Session = Depends(get_db), moi: Utilisateur = Depends(consulter_equipes)):
+    site_id = _site_impose(db, moi) or site_id
+    return [{"id": u.id, "nom": u.nom, "login": u.login, "equipe_id": u.equipe_id} for u in db.scalars(
+        select(Utilisateur).where(Utilisateur.role == "superviseur", Utilisateur.actif.is_(True), Utilisateur.site_id == site_id)
+        .order_by(Utilisateur.nom))]
+
+
+@router.get("/equipes/{eid}/membres")
+def membres(eid: int, db: Session = Depends(get_db), moi: Utilisateur = Depends(consulter_equipes)):
+    e = db.get(Equipe, eid) or _404()
+    _verifier_site_equipe(db, moi, e.site_id)
+    return [{"id": u.id, "nom": u.nom, "login": u.login, "matricule": u.matricule} for u in db.scalars(
+        select(Utilisateur).where(Utilisateur.equipe_id == eid, Utilisateur.role == "agent", Utilisateur.actif.is_(True))
+        .order_by(Utilisateur.nom))]
+
+
+class AgentsIn(BaseModel):
+    agents: list[int]
+
+
+def _agents_du_site(db: Session, moi: Utilisateur, ids: list[int], site_id: int | None) -> list[Utilisateur]:
+    if not ids:
+        raise HTTPException(400, "Choisissez au moins un agent.")
+    agents = [db.get(Utilisateur, i) for i in ids]
+    if any(a is None or a.role != "agent" for a in agents):
+        raise HTTPException(400, "Seuls des agents s'assignent à une équipe.")
+    if any(a.site_id != site_id for a in agents):
+        raise HTTPException(400, "Un agent choisi n'appartient pas au site de l'équipe.")
+    _verifier_site_equipe(db, moi, site_id)
+    return agents
+
+
+@router.post("/equipes/{eid}/assigner")
+def assigner_agents(eid: int, data: AgentsIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(equipes_gestion)):
+    """Rattache des agents à l'équipe ; un agent déjà dans une équipe en change. Ce qu'il tenait d'un lancement
+    qu'il ne traite plus (réservation, portefeuille, rappel) retourne dans la file."""
+    e = db.get(Equipe, eid) or _404()
+    agents = _agents_du_site(db, moi, data.agents, e.site_id)
+    changes, liberees = [], 0
+    for a in agents:
+        if a.equipe_id == e.id:
+            continue
+        changes.append({"agent": a.login, "avant": a.equipe_id})
+        a.equipe_id = e.id
+        db.flush()
+        liberees += perimetre.liberer_agent(db, a)
+    journaliser(db, moi.id, "equipe.assignation", f"equipe:{e.id}", apres={"agents": changes, "entrees_liberees": liberees})
+    db.commit()
+    return {"assignes": len(changes), "deja": len(agents) - len(changes), "entrees_liberees": liberees, "equipe": _e(db, e)}
+
+
+@router.post("/equipes/retirer")
+def retirer_agents(data: AgentsIn, db: Session = Depends(get_db), moi: Utilisateur = Depends(equipes_gestion)):
+    agents = [db.get(Utilisateur, i) for i in data.agents]
+    if not agents or any(a is None for a in agents):
+        raise HTTPException(400, "Choisissez au moins un agent.")
+    liberees = 0
+    for a in agents:
+        _verifier_site_equipe(db, moi, a.site_id)
+        a.equipe_id = None
+        db.flush()
+        liberees += perimetre.liberer_agent(db, a)
+    journaliser(db, moi.id, "equipe.retrait", "equipe", apres={"agents": [a.login for a in agents], "entrees_liberees": liberees})
+    db.commit()
+    return {"retires": len(agents), "entrees_liberees": liberees}
 
 
 # --- Sites -----------------------------------------------------------------------------------

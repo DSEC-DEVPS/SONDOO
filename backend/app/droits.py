@@ -62,6 +62,7 @@ PERMISSIONS: list[tuple[str, str, tuple[str, ...]]] = [
     ("lancements.rejouer", "Rejouer le tirage d'un lancement pour audit", (G, R)),
     ("lancements.annuler", "Annuler un lancement", (R,)),
     ("lancements.piloter", "Mettre en pause un lancement, changer sa priorité", SUIVI),
+    ("lancements.distribuer", "Distribuer les lancements de son site entre ses équipes (lots d'entrées)", (R,)),
 
     ("poste.sonder", "Appeler les clients depuis le poste agent", (S, A)),
 
@@ -88,7 +89,7 @@ PERMISSIONS: list[tuple[str, str, tuple[str, ...]]] = [
     ("admin.utilisateurs_consulter", "Voir les comptes", (S,)),
     ("admin.utilisateurs", "Créer et modifier les comptes", ()),
     ("admin.equipes_consulter", "Voir les équipes", SUIVI),
-    ("admin.equipes", "Créer et modifier les équipes", ()),
+    ("admin.equipes", "Gérer les équipes de son site et y assigner les agents", ()),
     ("admin.sites", "Gérer les sites", ()),
     ("admin.droits", "Modifier la matrice des droits et les droits par utilisateur", ()),
     ("admin.exclusions", "Gérer les numéros PERMANENT et reprendre les DEJA SONDE", ()),

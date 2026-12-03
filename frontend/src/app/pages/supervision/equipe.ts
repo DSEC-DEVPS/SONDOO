@@ -7,6 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../../core/auth';
 import { nettoyer } from '../../shared/telechargement';
 import { CLASSES_STATUT, FicheEntree, LIBELLES_ISSUES } from '../../shared/fiche-entree';
+import { ChoixLancement } from '../../shared/choix-lancement';
 
 const STATUTS: Record<string, [string, string]> = {
   disponible: ['Disponible', 'ok'], en_appel: ['En appel', 'info'], pause: ['En pause', 'warn'],
@@ -16,7 +17,7 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
 
 @Component({
   selector: 'app-equipe',
-  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, FicheEntree],
+  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, FicheEntree, ChoixLancement],
   template: `
     <div class="page">
       <div class="page-head">
@@ -40,12 +41,14 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
           <div class="card">
             <h2>Lancements ouverts</h2>
             <table>
-              <tr><th>Lancement</th><th>Date de référence</th><th class="n">Priorité</th><th>État</th><th>Date limite</th></tr>
+              <tr><th>Lancement</th><th>Date de référence</th><th>Lot</th><th class="n">Priorité</th><th>État</th><th>Date limite</th></tr>
               @for (l of lancements(); track l.id) {
                 <tr><td><a [routerLink]="['/lancements', l.id]">#{{ l.id }} {{ l.campagne }}</a></td><td>{{ l.date_reference | date: 'dd/MM/yyyy' }}</td>
+                  <td>@for (x of l.lots; track x.equipe_id) { <div class="sub"><strong>{{ x.equipe }}</strong> {{ x.restantes }} restantes / {{ x.lot }}</div> }
+                    @empty { <span class="sub">File commune du site</span> }</td>
                   <td class="n">{{ l.priorite }}</td><td>@if (l.en_pause) { <span class="badge warn">En pause</span> } @else { <span class="badge ok">Actif</span> }</td>
                   <td>{{ l.date_limite | date: 'dd/MM HH:mm' }}</td></tr>
-              } @empty { <tr><td colspan="5" class="empty">Aucun lancement ouvert.</td></tr> }
+              } @empty { <tr><td colspan="6" class="empty">Aucun lancement ouvert.</td></tr> }
             </table>
           </div>
           <div class="card">
@@ -113,10 +116,8 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
                 @for (a of agents(); track a.id) { <option [ngValue]="a.id">{{ a.nom }}</option> }</select></label>
               <label class="field">Raison <select [(ngModel)]="filtre.raison" (ngModelChange)="chargerOnglet()"><option [ngValue]="null">Toutes</option>
                 @for (r of raisons(); track r[0]) { <option [ngValue]="r[0]">{{ r[1] }}</option> }</select></label>
-              <label class="field">Lancement <select [(ngModel)]="filtre.lancement_id" (ngModelChange)="chargerOnglet()">
-                  <option [ngValue]="null">Tous</option>
-                  @if (lancementsEnCours().length) { <optgroup label="En cours">@for (l of lancementsEnCours(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
-                  @if (lancementsClotures().length) { <optgroup label="Clôturés">@for (l of lancementsClotures(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }</select></label>
+              <div class="field"><span>Lancement</span><app-choix-lancement [valeur]="filtre.lancement_id" [libelle]="libelleLancement(filtre.lancement_id)" tous="Tous les lancements"
+                (changer)="choisirLancement($event)" /></div>
             </div>
             <table>
               <tr><th>Type</th><th>Entrée</th><th>Agent</th><th>Ligne</th><th>Raison</th><th>Issue déclarée</th><th class="n">Durée</th><th>État</th><th>Anomalie / commentaire</th><th>Date</th></tr>
@@ -139,10 +140,8 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
               <h2>Tirer des contre-appels</h2>
               <p class="sub">Rappelez un petit échantillon de clients déclarés « Sondé » ou « Injoignable » et notez ce que le client confirme.</p>
               <div class="row">
-                <select [(ngModel)]="lancementContre">
-                  @if (lancementsEnCours().length) { <optgroup label="En cours">@for (l of lancementsEnCours(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
-                  @if (lancementsClotures().length) { <optgroup label="Clôturés">@for (l of lancementsClotures(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
-                </select>
+                <app-choix-lancement [valeur]="lancementContre" [libelle]="libelleLancement(lancementContre)"
+                  (changer)="lancementContre = $event.id; memoriser($event)" />
                 <input type="number" class="num" min="1" max="200" [(ngModel)]="nombreContre" />
                 <button class="primary" [disabled]="!lancementContre" (click)="tirerContreAppels()">Tirer au hasard</button>
               </div>
@@ -153,10 +152,8 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
         @case ('signalements') {
           <div class="card">
             <div class="row"><h2 style="margin:0">Signalements des agents</h2><span class="spacer"></span>
-              <select [(ngModel)]="filtre.lancement_id" (ngModelChange)="chargerOnglet()" title="Lancement">
-                <option [ngValue]="null">Tous les lancements</option>
-                  @if (lancementsEnCours().length) { <optgroup label="En cours">@for (l of lancementsEnCours(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
-                  @if (lancementsClotures().length) { <optgroup label="Clôturés">@for (l of lancementsClotures(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }</select>
+              <app-choix-lancement [valeur]="filtre.lancement_id" [libelle]="libelleLancement(filtre.lancement_id)" tous="Tous les lancements"
+                (changer)="choisirLancement($event)" />
               <select [(ngModel)]="filtreSignalement" (ngModelChange)="chargerOnglet()"><option value="ouvert">À traiter</option><option value="traite">Traités</option><option value="tous">Tous</option></select></div>
             <p class="sub">Entrées qu'un agent a lui-même signalées pendant l'appel. Les alertes calculées automatiquement sur les appels sont dans l'onglet suivant.</p>
             <table>
@@ -174,10 +171,8 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
         @case ('alertes') {
           <div class="card">
             <div class="row"><h2 style="margin:0">Alertes sur les appels</h2><span class="spacer"></span>
-              <select [(ngModel)]="filtre.lancement_id" (ngModelChange)="chargerOnglet()" title="Lancement">
-                <option [ngValue]="null">Tous les lancements</option>
-                  @if (lancementsEnCours().length) { <optgroup label="En cours">@for (l of lancementsEnCours(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }
-                  @if (lancementsClotures().length) { <optgroup label="Clôturés">@for (l of lancementsClotures(); track l.id) { <option [ngValue]="l.id">{{ l.libelle }}</option> }</optgroup> }</select>
+              <app-choix-lancement [valeur]="filtre.lancement_id" [libelle]="libelleLancement(filtre.lancement_id)" tous="Tous les lancements"
+                (changer)="choisirLancement($event)" />
               <select [(ngModel)]="filtreAlertes" (ngModelChange)="chargerOnglet()"><option value="non">À voir</option><option value="oui">Déjà vues</option><option value="toutes">Toutes</option></select>
               @if (auth.peut('supervision.noter') && filtreAlertes === 'non' && alertesTentatives().length) {
                 <button (click)="marquerVues(alertesTentatives())">Tout marquer comme vu</button>
@@ -203,10 +198,13 @@ type Onglet = 'equipe' | 'controles' | 'signalements' | 'alertes' | 'portefeuill
             @if (auth.peut('supervision.affecter')) {
               <div class="row">
                 <label class="field">Agent <select [(ngModel)]="pf.agent_id">@for (a of agents(); track a.id) { <option [ngValue]="a.id">{{ a.nom }}</option> }</select></label>
-                <label class="field">Lancement <select [(ngModel)]="pf.lancement_id" (ngModelChange)="chargerLignes()">@for (l of lancements(); track l.id) { <option [ngValue]="l.id">#{{ l.id }} {{ l.campagne }}</option> }</select></label>
+                <div class="field"><span>Lancement</span><app-choix-lancement [valeur]="pf.lancement_id" [libelle]="libelleLancement(pf.lancement_id)" [enCoursSeulement]="true"
+                  (changer)="pf.lancement_id = $event.id; memoriser($event); chargerLignes()" /></div>
                 <label class="field">Ligne <select [(ngModel)]="pf.ligne"><option [ngValue]="null">Toutes</option>@for (x of lignes(); track x) { <option [ngValue]="x">{{ x }}</option> }</select></label>
                 <label class="field">Nombre <input type="number" class="num" min="1" max="500" [(ngModel)]="pf.nombre" /></label>
                 <button class="primary" style="align-self:flex-end" [disabled]="!pf.agent_id || !pf.lancement_id" (click)="attribuer()">Attribuer</button>
+                <button style="align-self:flex-end" [disabled]="!pf.lancement_id" (click)="repartir()"
+                  title="Toutes les entrées encore libres du lot de votre équipe, à parts égales entre ses agents actifs (ligne choisie, ou toutes)">Répartir à parts égales</button>
               </div>
             }
           </div>
@@ -405,6 +403,28 @@ export class EquipePage {
     try {
       const r = await firstValueFrom(this.http.post<any>('/api/supervision/contre-appels', { lancement_id: this.lancementContre, nombre: this.nombreContre }));
       this.ok(r.tires ? `${r.tires} clients à rappeler.` : 'Aucune entrée sondée ou injoignable à contrôler sur ce lancement.');
+    } catch (e) { this.erreur.set(messageErreur(e)); }
+  }
+  private libelles = new Map<number, string>();
+  /** Libellé d'un lancement choisi : celui du sélecteur, sinon celui de la liste des lancements suivis. */
+  libelleLancement(id: number | null) {
+    if (id === null || id === undefined) return '';
+    return this.libelles.get(id) ?? this.lancementsSuivis().find((l) => l.id === id)?.libelle
+      ?? (this.lancements().find((l) => l.id === id) ? `#${id} ${this.lancements().find((l) => l.id === id).campagne}` : `#${id}`);
+  }
+  memoriser(c: { id: number | null; libelle: string }) {
+    if (c.id !== null) this.libelles.set(c.id, c.libelle);
+  }
+  choisirLancement(c: { id: number | null; libelle: string }) {
+    this.memoriser(c);
+    this.filtre = { ...this.filtre, lancement_id: c.id };
+    this.chargerOnglet();
+  }
+  async repartir() {
+    try {
+      const r = await firstValueFrom(this.http.post<any>('/api/supervision/portefeuille/repartir', { lancement_id: this.pf.lancement_id, ligne: this.pf.ligne }));
+      this.ok(r.entrees ? `${r.entrees} entrées réparties entre ${r.agents} agent(s) : ` + r.par_agent.map((x: any) => `${x.agent} ${x.entrees}`).join(', ') + '.'
+        : 'Aucune entrée libre à répartir dans le lot de votre équipe.');
     } catch (e) { this.erreur.set(messageErreur(e)); }
   }
   async attribuer() {

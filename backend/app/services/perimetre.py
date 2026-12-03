@@ -145,15 +145,18 @@ def options_assignation(db: Session, u: Utilisateur, l: Lancement) -> dict:
     }
 
 
-def assigner(db: Session, u: Utilisateur, l: Lancement, site_id: int | None, equipes: list[int]) -> dict:
-    """Confie un lancement à un site et, éventuellement, à certaines de ses équipes.
+def assigner(db: Session, u: Utilisateur, l: Lancement, site_id: int | None, equipes: list[int] | None = None) -> dict:
+    """Confie un lancement à un site. Le choix des équipes (lots d'entrées) relève de la distribution du site
+    exécutant (droit « Distribuer les lancements ») : des équipes données ici sont réparties à parts égales.
 
-    Les entrées réservées, les portefeuilles et les rappels promis par des agents qui ne traitent plus le lancement
-    retournent dans la file commune (le rappel garde son heure, pas son agent).
+    Changer de site retire la distribution ; les entrées réservées, les portefeuilles et les rappels promis par des
+    agents qui ne traitent plus le lancement retournent dans la file commune (le rappel garde son heure, pas son agent).
     """
+    from . import distribution
+    from ..security import a as a_droit
+
     if l.statut in ("cloture", "annule"):
         raise HTTPException(409, "Ce lancement est terminé.")
-    globale = vision_globale(db, u)
     gere = gere_lancement(db, u, l)
     if not gere and not execute_lancement(db, u, l):
         raise HTTPException(403, "Ce lancement n'est ni géré ni traité par votre site.")
@@ -164,28 +167,42 @@ def assigner(db: Session, u: Utilisateur, l: Lancement, site_id: int | None, equ
     if site is None or not site.actif:
         raise HTTPException(400, "Choisissez un site actif.")
     equipes = sorted(set(equipes or []))
-    if equipes:
-        if not globale and site_id != u.site_id:
-            raise HTTPException(403, "Vous choisissez les équipes de votre site ; celles d'un autre site, c'est ce site qui les choisit.")
-        valides = set(db.scalars(select(Equipe.id).where(Equipe.site_id == site_id)))
-        if not set(equipes) <= valides:
-            raise HTTPException(400, "Une équipe choisie n'appartient pas à ce site.")
+    change_site = site_id != l.site_executant_id
+    if equipes and equipes != sorted(l.equipes or []):
+        if not a_droit(db, u, "lancements.distribuer") or (not vision_globale(db, u) and site_id != u.site_id):
+            raise HTTPException(403, "Les équipes d'un site sont choisies par son distributeur (droit « Distribuer les lancements »).")
     avant = {"site_id": l.site_executant_id, "equipes": l.equipes or []}
-    l.site_executant_id, l.equipes = site_id, equipes
+    l.site_executant_id = site_id
+    if change_site:
+        # Nouveau site : ses équipes à lui ; l'ancienne distribution ne vaut plus
+        l.equipes = []
+        for e in db.scalars(select(Entree).where(Entree.lancement_id == l.id, Entree.equipe_id.is_not(None))):
+            e.equipe_id = None
     db.flush()
     liberees = liberer_entrees(db, [l])
+    journaliser(db, u.id, "lancement.assignation", f"lancement:{l.id}", avant=avant,
+                apres={"site_id": site_id, "entrees_liberees": liberees})
+    db.commit()
     avertissements = []
+    if equipes and equipes != sorted(l.equipes or []):
+        if l.statut == "valide":
+            r = distribution.distribuer(db, u, l, [{"equipe_id": e} for e in equipes])
+            liberees += r["entrees_liberees"]
+            avertissements += r["avertissements"]
+        else:  # pas encore validé : les lots seront faits à la distribution
+            valides = set(db.scalars(select(Equipe.id).where(Equipe.site_id == site_id)))
+            if not set(equipes) <= valides:
+                raise HTTPException(400, "Une équipe choisie n'appartient pas à ce site.")
+            l.equipes = equipes
+            db.commit()
     agents = list(db.scalars(select(Utilisateur).where(Utilisateur.role == "agent", Utilisateur.actif.is_(True),
                                                        Utilisateur.site_id == site_id)))
-    if equipes:
-        agents = [a for a in agents if a.equipe_id in equipes]
+    if l.equipes:
+        agents = [x for x in agents if x.equipe_id in l.equipes]
     if not agents:
         avertissements.append("Aucun agent actif dans le site ou les équipes choisis : la file de ce lancement ne sera pas servie.")
-    elif not any(not a.campagnes_autorisees or l.campagne_id in a.campagnes_autorisees for a in agents):
+    elif not any(not x.campagnes_autorisees or l.campagne_id in x.campagnes_autorisees for x in agents):
         avertissements.append("Aucun agent de ces équipes n'a cette campagne dans ses compétences : ajoutez-la à leur fiche.")
-    journaliser(db, u.id, "lancement.assignation", f"lancement:{l.id}", avant=avant,
-                apres={"site_id": site_id, "equipes": equipes, "entrees_liberees": liberees})
-    db.commit()
     return {"entrees_liberees": liberees, "avertissements": avertissements}
 
 
@@ -203,7 +220,8 @@ def liberer_entrees(db: Session, lancements: list[Lancement], agent: Utilisateur
                 if aid is None:
                     continue
                 a = db.get(Utilisateur, aid)
-                garde = a is not None and (agent is None or a.id != agent.id) and agent_peut_traiter(l, a)
+                garde = (a is not None and (agent is None or a.id != agent.id) and agent_peut_traiter(l, a)
+                         and (e.equipe_id is None or a.equipe_id == e.equipe_id))
                 if not garde:
                     setattr(e, champ, None)
                     if champ == "reservee_par":
@@ -226,7 +244,8 @@ def liberer_agent(db: Session, agent: Utilisateur) -> int:
     ids = set(db.scalars(select(Entree.lancement_id).where(
         Entree.statut.not_in(STATUTS_FINAUX),
         or_(Entree.reservee_par == agent.id, Entree.attribuee_a == agent.id, Entree.rappel_agent_id == agent.id)).distinct()))
-    lancements = [l for l in (db.get(Lancement, i) for i in ids) if l and not agent_peut_traiter(l, agent)]
+    # Tous ses lancements : même s'il traite encore le lancement, une entrée du lot d'une autre équipe est rendue
+    lancements = [l for l in (db.get(Lancement, i) for i in ids) if l]
     return liberer_entrees(db, lancements)
 
 

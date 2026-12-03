@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -14,6 +14,7 @@ from ..services.file_appel import reponses_dict
 from ..models import (
     ISSUES_SANS_CONTACT,
     STATUTS_FINAUX,
+    Campagne,
     Controle,
     Entree,
     Lancement,
@@ -24,7 +25,7 @@ from ..models import (
     Utilisateur,
 )
 from ..security import a as a_droit, permission
-from ..services import perimetre, surveillance
+from ..services import distribution, perimetre, surveillance
 from ..libelles import ACTIONS_SIGNALEMENT, ISSUES as ISSUES_LIB, MOTIFS_SIGNALEMENT, RAISONS_CONTROLE, STATUTS_CONTRE_APPEL, STATUTS_RELECTURE, statut_controle
 from ..services.audit import journaliser, parametre
 
@@ -42,7 +43,11 @@ def _agents(db: Session, u: Utilisateur):
 
 
 def _lancements_traites(db: Session, u: Utilisateur) -> set[int] | None:
-    """Lancements traités par le site de l'utilisateur (ses agents) ; None : tous (vision globale)."""
+    """Lancements traités par le site de l'utilisateur (ses agents) ; None : tous (vision globale).
+    Un superviseur ne suit que les lancements confiés à son équipe (ou à tout son site, s'ils ne sont pas distribués)."""
+    if u.role == "superviseur":
+        return {l.id for l in db.scalars(select(Lancement).where(Lancement.site_executant_id == u.site_id))
+                if not l.equipes or u.equipe_id in l.equipes}
     if perimetre.vision_globale(db, u):
         return None
     return set(db.scalars(select(Lancement.id).where(Lancement.site_executant_id == u.site_id)))
@@ -169,10 +174,17 @@ def lancements_ouverts(db: Session = Depends(get_db), u: Utilisateur = Depends(s
     stmt = select(Lancement).where(Lancement.statut == "valide").order_by(Lancement.date_limite)
     if visibles is not None:
         stmt = stmt.where(Lancement.id.in_(visibles or {-1}))
-    return [{"id": l.id, "campagne": l.campagne.nom, "date_reference": l.date_reference, "priorite": l.priorite,
-             "en_pause": l.en_pause, "date_limite": l.date_limite, "traite": perimetre.execute_lancement(db, u, l),
-             "site_executant_id": l.site_executant_id, "equipes": l.equipes or []}
-            for l in db.scalars(stmt)]
+    if u.role == "superviseur":  # ceux confiés à son équipe
+        stmt = stmt.where(Lancement.id.in_(_lancements_traites(db, u) or {-1}))
+    res = []
+    for l in db.scalars(stmt):
+        lots = distribution.etat(db, l)
+        if u.role == "superviseur":
+            lots = [x for x in lots if x["equipe_id"] == u.equipe_id]
+        res.append({"id": l.id, "campagne": l.campagne.nom, "date_reference": l.date_reference, "priorite": l.priorite,
+                    "en_pause": l.en_pause, "date_limite": l.date_limite, "traite": perimetre.execute_lancement(db, u, l),
+                    "site_executant_id": l.site_executant_id, "equipes": l.equipes or [], "lots": lots})
+    return res
 
 
 @router.get("/lancements")
@@ -185,6 +197,8 @@ def lancements_suivis(db: Session = Depends(get_db), u: Utilisateur = Depends(su
             .order_by(Lancement.statut.desc(), Lancement.id.desc()))
     if visibles is not None:
         stmt = stmt.where(Lancement.id.in_(visibles or {-1}))
+    if u.role == "superviseur":  # ceux confiés à son équipe
+        stmt = stmt.where(Lancement.id.in_(_lancements_traites(db, u) or {-1}))
     res = []
     for l in db.scalars(stmt):
         libelle = f"#{l.id} {l.campagne.nom} du {l.date_reference:%d/%m}"
@@ -645,8 +659,11 @@ def attribuer_portefeuille(data: Portefeuille, db: Session = Depends(get_db), u:
         raise HTTPException(409, "Cet agent ne fait pas partie des équipes qui traitent ce lancement.")
     if not 1 <= data.nombre <= 500:
         raise HTTPException(400, "Entre 1 et 500 entrées à la fois.")
+    agent = db.get(Utilisateur, data.agent_id)
     stmt = (select(Entree).where(Entree.lancement_id == data.lancement_id, Entree.statut.in_(("disponible", "non_joint")),
-                                 Entree.attribuee_a.is_(None), Entree.reservee_par.is_(None))
+                                 Entree.attribuee_a.is_(None), Entree.reservee_par.is_(None),
+                                 # Lot de l'équipe de l'agent, si le lancement est distribué
+                                 or_(Entree.equipe_id.is_(None), Entree.equipe_id == agent.equipe_id))
             .order_by(Entree.nb_tentatives, Entree.alea).limit(data.nombre))
     if data.ligne:
         stmt = stmt.where(Entree.ligne == data.ligne)
@@ -657,6 +674,66 @@ def attribuer_portefeuille(data: Portefeuille, db: Session = Depends(get_db), u:
                 apres={"lancement": data.lancement_id, "ligne": data.ligne, "entrees": len(entrees)})
     db.commit()
     return {"attribuees": len(entrees)}
+
+
+class Repartition(BaseModel):
+    lancement_id: int
+    ligne: str | None = None
+
+
+@router.post("/portefeuille/repartir")
+def repartir_portefeuilles(data: Repartition, db: Session = Depends(get_db),
+                           u: Utilisateur = Depends(permission("supervision.affecter"))):
+    """Les entrées encore libres du lot de l'équipe vont, à parts égales, à ses agents actifs qui traitent ce lancement."""
+    l = _verifier_traite(db, u, data.lancement_id)
+    if u.role == "superviseur" and l.equipes and u.equipe_id not in l.equipes:
+        raise HTTPException(403, "Ce lancement n'est pas confié à votre équipe.")
+    agents = [a for a in _agents(db, u) if perimetre.agent_peut_traiter(l, a)]
+    if not agents:
+        raise HTTPException(409, "Aucun agent de votre équipe ne traite ce lancement.")
+    res = distribution.repartir_entre_agents(db, l, agents, data.ligne)
+    noms = {a.id: a.nom for a in agents}
+    journaliser(db, u.id, "entree.portefeuille_repartition", f"lancement:{l.id}",
+                apres={"ligne": data.ligne, "par_agent": {noms[k]: v for k, v in res.items()}})
+    db.commit()
+    return {"entrees": sum(res.values()), "agents": len(res), "par_agent": [{"agent": noms[k], "entrees": v} for k, v in res.items()]}
+
+
+@router.get("/lancements/choix")
+def choisir_lancement(du: date | None = None, au: date | None = None, campagne_id: int | None = None,
+                      statut: str | None = None, recherche: str | None = None, page: int = 1, taille: int = 10,
+                      db: Session = Depends(get_db), u: Utilisateur = Depends(superviseur)):
+    """Sélecteur de lancement : date de référence, campagne, en cours ou clôturé, page par page (périmètre de suivi)."""
+    taille = max(1, min(taille, 50))
+    visibles = perimetre.lancements_visibles(db, u)
+    traites = _lancements_traites(db, u) if u.role == "superviseur" else None
+    avec_entrees = select(Entree.id).where(Entree.lancement_id == Lancement.id).exists()
+    stmt = select(Lancement).where(Lancement.statut.in_((statut,) if statut in ("valide", "cloture") else ("valide", "cloture")),
+                                   avec_entrees)
+    for ids in (visibles, traites):
+        if ids is not None:
+            stmt = stmt.where(Lancement.id.in_(ids or {-1}))
+    if du:
+        stmt = stmt.where(Lancement.date_reference >= du)
+    if au:
+        stmt = stmt.where(Lancement.date_reference <= au)
+    if campagne_id:
+        stmt = stmt.where(Lancement.campagne_id == campagne_id)
+    if recherche and recherche.strip():
+        r = recherche.strip().lstrip("#")
+        noms = select(Campagne.id).where(Campagne.nom.ilike(f"%{r}%"))
+        stmt = stmt.where(or_(Lancement.campagne_id.in_(noms), Lancement.id == int(r)) if r.isdigit()
+                          else Lancement.campagne_id.in_(noms))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    pages = max(1, -(-total // taille))
+    page = max(1, min(page, pages))
+    lignes = db.scalars(stmt.order_by(Lancement.statut.desc(), Lancement.date_reference.desc(), Lancement.id.desc())
+                        .offset((page - 1) * taille).limit(taille))
+    return {"total": total, "page": page, "pages": pages, "taille": taille, "lignes": [
+        {"id": l.id, "campagne": l.campagne.nom, "campagne_id": l.campagne_id, "date_reference": l.date_reference,
+         "statut": l.statut, "cloture_le": l.cloture_le,
+         "libelle": f"#{l.id} {l.campagne.nom} du {l.date_reference:%d/%m/%Y}" + (" · clôturé" if l.statut == "cloture" else ""),
+         "equipes": distribution.etat(db, l)} for l in lignes]}
 
 
 @router.get("/portefeuilles")

@@ -1,13 +1,14 @@
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Auth, messageErreur } from '../core/auth';
 
-/** Qui traite un lancement : un site, et toutes ses équipes ou seulement certaines. */
+/** Qui traite un lancement : le site exécutant ; sa distribution entre équipes se fait dans « Distribution des lancements ». */
 @Component({
   selector: 'app-assignation',
-  imports: [FormsModule],
+  imports: [FormsModule, RouterLink],
   template: `
     @let l = lancement();
     <div class="card assignation">
@@ -15,9 +16,11 @@ import { Auth, messageErreur } from '../core/auth';
         <h2 style="margin:0">Traitement</h2>
         <span class="sub">Campagne gérée par <strong>{{ l.site_gestionnaire ?? '—' }}</strong> · traité par
           <strong>{{ l.site_executant ?? 'aucun site' }}</strong>,
-          {{ (l.equipes ?? []).length ? nomsEquipes(l.equipes) : 'toutes ses équipes' }}</span>
+          {{ (l.equipes ?? []).length ? 'réparti entre ' + nomsEquipes(l.equipes) : 'toutes ses équipes (file commune)' }}</span>
         <span class="spacer"></span>
-        @if (modifiable() && !edition()) { <button (click)="ouvrir()">Modifier</button> }
+        @if (auth.peut('lancements.distribuer') && l.statut === 'valide' && l.execute) {
+          <a [routerLink]="['/distribution']">{{ (l.equipes ?? []).length ? 'Modifier la distribution' : 'Distribuer entre les équipes' }} ›</a> }
+        @if (modifiable() && !edition()) { <button (click)="ouvrir()">Changer de site</button> }
       </div>
       @if (!l.site_executant_id) { <div class="alert danger" style="margin:10px 0 0">Aucun site exécutant : choisissez le site qui traite ce lancement avant de le valider.</div> }
       @if (edition() && options(); as o) {
@@ -25,17 +28,8 @@ import { Auth, messageErreur } from '../core/auth';
           <label class="field">Site qui traite le lancement
             <select [ngModel]="site" (ngModelChange)="site = $event; equipes = []" [disabled]="!o.peut_changer_site">
               @for (s of o.sites; track s.id) { <option [ngValue]="s.id">{{ s.nom }}@if (s.vision_globale) { (vision globale)}</option> }</select></label>
-          @if (!o.peut_changer_site) { <p class="sub">Le site qui gère la campagne choisit le site ; le vôtre répartit le lancement entre ses équipes.</p> }
-          @if (siteChoisi(); as s) {
-            @if (s.equipes_choisissables) {
-              <div class="field"><span>Équipes (aucune cochée : toutes les équipes du site)</span>
-                <div class="row">@for (e of s.equipes; track e.id) {
-                  <label class="chk"><input type="checkbox" [checked]="equipes.includes(e.id)" (change)="basculer(e.id)" /> {{ e.nom }}</label>
-                } @empty { <span class="sub">Ce site n'a pas encore d'équipe.</span> }</div></div>
-            } @else {
-              <p class="sub">Toutes les équipes de {{ s.nom }} : c'est ce site qui choisira ensuite ses équipes.</p>
-            }
-          }
+          <p class="sub">Le site qui traite le lancement le distribue ensuite entre ses équipes (menu « Distribution des lancements »).
+            Changer de site retire la distribution actuelle.</p>
           <p class="sub">Les entrées réservées, les portefeuilles et les rappels des agents qui ne traitent plus le lancement retournent dans la file
             (le rappel garde son heure).</p>
           <div class="row"><button class="primary" (click)="enregistrer()">Enregistrer</button><button (click)="edition.set(false)">Annuler</button></div>
@@ -67,7 +61,7 @@ export class Assignation {
 
   modifiable = computed(() => {
     const l = this.lancement();
-    return this.auth.peut('lancements.assigner') && (l.gere || l.execute) && ['calcule', 'valide'].includes(l.statut);
+    return this.auth.peut('lancements.assigner') && l.gere && ['calcule', 'valide'].includes(l.statut);
   });
   siteChoisi = computed(() => (this.options()?.sites ?? []).find((s: any) => s.id === this.siteSig()) ?? null);
   private siteSig = signal<number | null>(null);
@@ -99,7 +93,7 @@ export class Assignation {
   async enregistrer() {
     try {
       const r = await firstValueFrom(this.http.put<any>(`/api/lancements/${this.lancement().id}/assignation`,
-        { site_id: this.site, equipes: this.equipes }));
+        { site_id: this.site, equipes: this.site === this.lancement().site_executant_id ? this.lancement().equipes ?? [] : [] }));
       this.edition.set(false);
       this.erreur.set('');
       this.avertissements.set(r.avertissements);

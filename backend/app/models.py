@@ -433,7 +433,8 @@ class Lancement(Base):
     blocages: Mapped[list] = mapped_column(JSON, default=list)
     priorite: Mapped[int] = mapped_column(Integer, default=0)
     en_pause: Mapped[bool] = mapped_column(Boolean, default=False)
-    # Site qui traite le lancement, et ses équipes retenues (liste vide : toutes les équipes du site)
+    # Site qui traite le lancement, et ses équipes retenues (liste vide : toutes les équipes du site). Chaque équipe
+    # retenue reçoit un lot d'entrées (Entree.equipe_id), fixé par la distribution du site exécutant.
     site_executant_id: Mapped[int | None] = mapped_column(ForeignKey("site.id"), index=True)
     equipes: Mapped[list] = mapped_column(JSON, default=list)
     date_limite: Mapped[datetime | None] = mapped_column(DateTime)
@@ -497,6 +498,8 @@ class Entree(Base):
     reservee_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"), index=True)
     reservee_jusqua: Mapped[datetime | None] = mapped_column(DateTime)
     attribuee_a: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"), index=True)
+    # Lot d'équipe : quand un lancement est distribué entre plusieurs équipes, l'entrée n'est servie qu'à cette équipe
+    equipe_id: Mapped[int | None] = mapped_column(ForeignKey("equipe.id"), index=True)
     rappel_a: Mapped[datetime | None] = mapped_column(DateTime)
     rappel_agent_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
     rappel_note: Mapped[str | None] = mapped_column(String(500))

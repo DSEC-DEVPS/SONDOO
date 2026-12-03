@@ -52,7 +52,7 @@ Adminer s'arrête seul avec `docker compose stop adminer`.
 docker compose up -d --build
 ```
 
-Au démarrage, l'API applique les migrations (`alembic upgrade head`, jusqu'à la 0012) puis complète les données de référence (`python -m app.seed`) sans toucher à ce qui existe :
+Au démarrage, l'API applique les migrations (`alembic upgrade head`, jusqu'à la 0013) puis complète les données de référence (`python -m app.seed`) sans toucher à ce qui existe :
 les cinq campagnes deviennent des modèles système, les profils de droits reproduisent exactement les droits des six rôles, un site « Siège » (vision globale, exécutant par défaut) reçoit tout ce qui existait, et les règles de cohérence d'exemple sont proposées dans des **brouillons** de questionnaire, jamais publiées d'office. Sauvegardez la base avant la mise à jour.
 
 ### Campagne d'exemple « Max It »
@@ -120,7 +120,7 @@ Déclare une source « Souscriptions Max It », un modèle et une campagne d'exe
   - les cinq campagnes historiques sont devenues des modèles système, avec un résultat identique à l'ancien moteur (vérifié par test) ;
   - chaque lancement garde une copie du modèle utilisé : le rejeu reste identique même si le modèle change.
 - **Sites et droits (évolutions)** :
-  - **sites** : un site à vision globale voit et gère tout ; les autres gèrent leurs campagnes. Un lancement validé est traité par le site **exécutant par défaut** (« Appel sortant »), sauf exception fixée sur la campagne ; le gestionnaire peut le réassigner à un site et à une ou plusieurs de ses équipes. Le site qui gère la campagne suit ses lancements en temps réel, agents du site exécutant compris, sans les gérer ;
+  - **sites** : un site à vision globale voit et gère tout ; les autres gèrent leurs campagnes. Un lancement validé est traité par le site **exécutant par défaut** (« Appel sortant »), sauf exception fixée sur la campagne ; le gestionnaire peut le réassigner à un autre site. Le **distributeur** du site exécutant le confie ensuite à une ou plusieurs de ses équipes, avec un lot d'entrées par équipe, que chaque superviseur répartit entre ses agents (menus « Distribution » et « Équipes »). Le site qui gère la campagne suit ses lancements en temps réel, agents du site exécutant compris, sans les gérer ;
   - **matrice des droits** façon QUALITUS : permissions `module.action` regroupées en modules, profils système (identiques aux droits d'avant, vérifié route par route) et profils personnalisés ; seul l'administrateur modifie la matrice ;
   - **droits par utilisateur** : hériter, autoriser ou refuser une permission, avec date d'expiration et motif (intérim, remplacement).
 - **Questionnaires (évolutions)** :
@@ -142,7 +142,7 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # sous L
 .venv/Scripts/python -m pytest
 ```
 
-Les 140 tests reprennent les exemples chiffrés et les critères de recette du cahier des charges : normalisation, exclusion à 44 et 46 jours, grilles chaud (700) et SVI (planchers, 13 manquants redistribués), logique conditionnelle et conditions relevées dans les questionnaires du métier, « Autre » à préciser, versions et droits de publication, duplication, bases SVI, parcours complets du froid, du chaud, du SVI, de Dimelo et de l'OE, alertes, relectures, corrections, contre-appels, signalements et portefeuilles, CSAT et FCR identiques au calcul à la main, droits du lecteur, exports, conservation avec suppression contrôlée, 3 tentatives puis « Injoignable », sécurité.
+Les 143 tests reprennent les exemples chiffrés et les critères de recette du cahier des charges : normalisation, exclusion à 44 et 46 jours, grilles chaud (700) et SVI (planchers, 13 manquants redistribués), logique conditionnelle et conditions relevées dans les questionnaires du métier, « Autre » à préciser, versions et droits de publication, duplication, bases SVI, parcours complets du froid, du chaud, du SVI, de Dimelo et de l'OE, alertes, relectures, corrections, contre-appels, signalements et portefeuilles, CSAT et FCR identiques au calcul à la main, droits du lecteur, exports, conservation avec suppression contrôlée, 3 tentatives puis « Injoignable », sécurité.
 S'y ajoutent, pour les évolutions : la comparaison de chaque campagne historique avec une copie figée de l'ancien moteur (`tests/reference/ancien_moteur.py`), l'équivalence des droits route par route avec l'ancien contrôle par rôle (`tests/reference/droits_par_route.json`), les sites de bout en bout, les règles de cohérence (poste, serveur, contradictions), l'export « Sondages complets », les filtres en cascade et le cycle des anomalies.
 
 Mesures faites sur la pile Docker de développement :

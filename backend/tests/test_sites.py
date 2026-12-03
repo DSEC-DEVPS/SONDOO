@@ -116,8 +116,12 @@ def test_sites_de_bout_en_bout(client, db):
     assert client.post("/api/agent/suivant", headers=a1).json() is None
     assert client.post("/api/agent/suivant", headers=a2).json()["campagne"] == "Max It Kayes"
 
-    # Le Siège (vision globale) confie le lancement à Kayes et à son équipe
-    r = client.put(f"/api/lancements/{lid}/assignation", headers=g_siege, json={"site_id": kayes_id, "equipes": [eq["Kayes"]]})
+    # Le Siège (vision globale) confie le lancement à Kayes ; choisir ses équipes revient au distributeur de Kayes
+    assert client.put(f"/api/lancements/{lid}/assignation", headers=g_siege,
+                      json={"site_id": kayes_id, "equipes": [eq["Kayes"]]}).status_code == 403
+    r = client.put(f"/api/lancements/{lid}/assignation", headers=g_siege, json={"site_id": kayes_id})
+    assert r.status_code == 200, r.text
+    r = client.put(f"/api/lancements/{lid}/distribution", headers=rk, json={"lots": [{"equipe_id": eq["Kayes"]}]})
     assert r.status_code == 200, r.text
     assert client.post("/api/agent/suivant", headers=ak).json()["campagne"] == "Max It Kayes"
     # Appel sortant ne traite plus ce lancement : il ne le voit plus
@@ -154,7 +158,9 @@ def test_changement_d_equipe_libere_les_entrees(client, db):
     _ouvrir(db, c.id)
     l = client.post("/api/lancements", headers=g, json={"campagne_id": c.id, "volume": 4, "date_reference": HIER.isoformat()}).json()
     client.post(f"/api/lancements/{l['id']}/valider", headers=g)
-    client.put(f"/api/lancements/{l['id']}/assignation", headers=g, json={"site_id": as_id, "equipes": [eq["AS1"]]})
+    client.put(f"/api/lancements/{l['id']}/assignation", headers=g, json={"site_id": as_id})
+    assert client.put(f"/api/lancements/{l['id']}/distribution", headers=connecter(client, "resp_as"),
+                      json={"lots": [{"equipe_id": eq["AS1"]}]}).status_code == 200
     a1 = connecter(client, "agent_as1")
     e = client.post("/api/agent/suivant", headers=a1).json()
     assert db.get(Entree, e["id"]).reservee_par is not None

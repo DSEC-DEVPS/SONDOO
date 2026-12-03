@@ -24,6 +24,7 @@ const MENU: Section[] = [
       { lien: '/poste', libelle: 'Poste agent', icone: 'poste', perm: 'poste.sonder', compteur: 'rappels' },
       { lien: '/equipe', libelle: 'Supervision', icone: 'supervision', perm: 'supervision.suivre', compteur: 'supervision' },
       { lien: '/lancements', libelle: 'Lancements', icone: 'lancements', perm: 'lancements.consulter' },
+      { lien: '/distribution', libelle: 'Distribution', icone: 'distribution', perm: 'lancements.distribuer' },
     ],
   },
   { titre: 'Campagnes', liens: [], campagnes: true },
@@ -44,7 +45,8 @@ const MENU: Section[] = [
   {
     titre: 'Administration',
     liens: [
-      { lien: '/admin/utilisateurs', libelle: 'Comptes et équipes', icone: 'comptes', perm: 'admin.utilisateurs' },
+      { lien: '/admin/utilisateurs', libelle: 'Comptes', icone: 'comptes', perm: ['admin.utilisateurs', 'admin.utilisateurs_consulter'] },
+      { lien: '/admin/equipes', libelle: 'Équipes', icone: 'equipes', perm: 'admin.equipes' },
       { lien: '/admin/sites', libelle: 'Sites', icone: 'sites', perm: 'admin.sites' },
       { lien: '/admin/droits', libelle: 'Matrice des droits', icone: 'droits', perm: 'admin.droits' },
       { lien: '/admin/exclusions', libelle: "Listes d'exclusion", icone: 'exclusions', perm: 'admin.exclusions' },

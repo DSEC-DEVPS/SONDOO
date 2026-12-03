@@ -1,11 +1,11 @@
 # SONDOO – Notes de version : évolutions de novembre 2026
 
 Livraison unique regroupant sept chantiers, faite sur le code reçu (`SONDOO.zip`).
-Migrations : **0005 à 0012**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
+Migrations : **0005 à 0013**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
 Sauvegardez la base avant de mettre à jour.
 
 Vérifications faites :
-- **Tests automatiques** : 140 tests passent, contre 63 au départ.
+- **Tests automatiques** : 143 tests passent, contre 63 au départ.
 - **Migrations sur MariaDB 10.11** :
   - la base de départ est au schéma reçu (0004), avec un lancement validé par l'ancien code ;
   - les migrations ont été appliquées, annulées, puis réappliquées ;
@@ -233,6 +233,33 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 - **Raccourci « Mois »** dans les filtres : il règle la période du 1er au dernier jour du mois. « Tout le tableau de bord » donne alors l'équivalent complet de l'ancien rapport, dans le périmètre de chacun.
 - **Boutons d'export** regroupés en haut à droite de la page, sous « Exporter en Excel, selon les filtres » : « Tout le tableau de bord » et « Sondages complets » (avec l'option « contrôles terminés seulement » juste dessous). Les filtres ne portent plus que les filtres.
 - **Libérer l'outil** : en mode « Exporter puis libérer », l'écran Conservation rappelle que seuls les indicateurs mensuels resteront calculables, et recommande de faire « Tout le tableau de bord » sur chaque mois concerné avant de supprimer.
+
+---
+
+## Comptes, équipes par site et distribution des lancements (demande du 3 décembre, suite)
+
+**Comptes (Administration › Comptes)**
+- Recherche (identifiant, nom, matricule), filtres site, profil, équipe (ou « sans équipe »), état ; pagination par 20 ; filtres gardés dans l'adresse.
+- **Périmètre appliqué** : un site sans vision globale ne voit et ne gère que ses comptes (avant, la liste montrait tous les sites).
+- La fiche d'un compte s'ouvre sur sa propre page.
+
+**Équipes (nouveau menu, droit « Gérer les équipes de son site et y assigner les agents »)**
+- Par site (le sien sans vision globale) : équipes, superviseur, nombre d'agents ; création, renommage, changement de superviseur. Le superviseur choisi est rattaché à l'équipe et quitte celle qu'il encadrait.
+- **Assignation en trois étapes**, reprise de QUALITUS : chercher et choisir les agents (puces avec leur équipe actuelle), choisir l'équipe, assigner. Un agent qui change d'équipe rend ce qu'il tenait d'un lot qui n'est plus le sien.
+- Par défaut : l'administrateur ; tout autre profil ou compte qui reçoit le droit, pour son site.
+
+**Distribution des lancements (nouveau menu, droit « Distribuer les lancements de son site »)**
+- Le distributeur du site exécutant (responsable par défaut ; attribuable à un superviseur précis par les droits de son compte) voit les lancements validés de son site, filtrables par date de référence, campagne et état de distribution ; ceux à distribuer sont signalés.
+- Il confie chaque lancement à une ou plusieurs équipes : **un lot d'entrées par équipe**, à parts égales ou selon des nombres choisis ; chaque lot garde le mélange des lignes. En lot : plusieurs lancements confiés en entier à une équipe.
+- Les agents ne sont servis que sur le lot de leur équipe ; un lancement non distribué reste en file commune du site. Redistribuer rend à la file ce que tenaient des agents d'une autre équipe.
+- Sur la page du lancement, le site gestionnaire choisit toujours le site exécutant ; le choix des équipes se fait désormais dans la distribution (changer de site retire la distribution).
+
+**Supervision**
+- Un superviseur ne suit que les lancements confiés à son équipe (et ceux non distribués de son site) ; la liste des lancements ouverts montre le lot de son équipe.
+- **Sélecteur de lancement** (contrôles, signalements, alertes, contre-appels, portefeuilles) : recherche par n° ou campagne, date de référence du / au, en cours ou clôturé, page par page.
+- Portefeuilles : seulement les entrées du lot de l'équipe de l'agent ; nouveau bouton **« Répartir à parts égales »** entre les agents actifs de l'équipe.
+
+**Migration 0013** : lot d'équipe sur les entrées. Testée sur MariaDB (appliquée, annulée, réappliquée ; `alembic check` sans écart).
 
 ---
 

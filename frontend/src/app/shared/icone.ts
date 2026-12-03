@@ -16,6 +16,10 @@ const TRACES: Record<string, string> = {
   // Loupe et point d'exclamation : chercher la cause d'une insatisfaction
   causes: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z M15.5 15.5 21 21 M10.5 7.5v4 M10.5 14h.01',
   comptes: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z M4 21a8 8 0 0 1 16 0',
+  // Trois personnes : une équipe
+  equipes: 'M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z M6.5 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z M17.5 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z M7 20a5 5 0 0 1 10 0 M2 19a4.5 4.5 0 0 1 4.5-4.2 M22 19a4.5 4.5 0 0 0-4.5-4.2',
+  // Un lot qui se partage en trois branches
+  distribution: 'M12 4v6 M12 10l-7 5 M12 10l7 5 M12 10v5 M3 15h4v5H3z M10 15h4v5h-4z M17 15h4v5h-4z M9 3h6v3H9z',
   exclusions: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M5.6 5.6l12.8 12.8',
   conservation: 'M3 4h18v4H3z M5 8v12h14V8 M10 12h4',
   journal: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Z M14 3v5h5 M8.5 13h7 M8.5 17h7',

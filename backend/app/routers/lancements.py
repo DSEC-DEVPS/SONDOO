@@ -15,6 +15,7 @@ from ..models import (
     Campagne,
     Controle,
     Entree,
+    Equipe,
     Lancement,
     QuestionnaireVersion,
     Quota,
@@ -27,7 +28,7 @@ from ..models import (
 from ..security import a as a_droit, permission
 from ..services import constitution as cons
 from ..services import modeles as mod
-from ..services import perimetre
+from ..services import distribution, perimetre
 from ..services import surveillance
 from ..services.audit import journaliser, parametre
 
@@ -128,6 +129,108 @@ def page_lancements(du: date | None = None, au: date | None = None, statut: str 
     page = max(1, min(page, pages))
     lignes = db.scalars(stmt.order_by(Lancement.id.desc()).offset((page - 1) * taille).limit(taille))
     return {"total": total, "page": page, "pages": pages, "taille": taille, "lignes": [_l(db, l) for l in lignes]}
+
+
+# --- Distribution entre les équipes du site exécutant ----------------------------------------
+
+distributeurs = permission("lancements.distribuer")
+
+
+def _equipes_site(db: Session, site_id: int | None) -> list[dict]:
+    res = []
+    for e in db.scalars(select(Equipe).where(Equipe.site_id == site_id).order_by(Equipe.nom)):
+        sup = db.get(Utilisateur, e.superviseur_id) if e.superviseur_id else None
+        n = db.scalar(select(func.count()).select_from(Utilisateur).where(
+            Utilisateur.equipe_id == e.id, Utilisateur.role == "agent", Utilisateur.actif.is_(True)))
+        res.append({"id": e.id, "nom": e.nom, "superviseur": sup.nom if sup else None, "agents": n})
+    return res
+
+
+def _ligne_distribution(db: Session, l: Lancement) -> dict:
+    reste = db.scalar(select(func.count()).select_from(Entree).where(Entree.lancement_id == l.id,
+                                                                    Entree.statut.not_in(STATUTS_FINAUX)))
+    site = db.get(Site, l.site_executant_id) if l.site_executant_id else None
+    return {"id": l.id, "campagne": l.campagne.nom, "campagne_id": l.campagne_id, "date_reference": l.date_reference,
+            "date_limite": l.date_limite, "statut": l.statut, "site_executant_id": l.site_executant_id,
+            "site_executant": site.nom if site else None, "restantes": reste, "distribue": bool(l.equipes),
+            "lots": distribution.etat(db, l)}
+
+
+@router.get("/distribution")
+def liste_distribution(du: date | None = None, au: date | None = None, campagne_id: int | None = None,
+                       site_id: int | None = None, etat: str = "tous", page: int = 1, taille: int = 10,
+                       db: Session = Depends(get_db), u: Utilisateur = Depends(distributeurs)):
+    """Lancements validés que le site du distributeur traite (tous les sites pour la vision globale), à distribuer."""
+    taille = max(1, min(taille, 100))
+    stmt = select(Lancement).where(Lancement.statut == "valide")
+    if not perimetre.vision_globale(db, u):
+        stmt = stmt.where(Lancement.site_executant_id == u.site_id)
+    elif site_id:
+        stmt = stmt.where(Lancement.site_executant_id == site_id)
+    if du:
+        stmt = stmt.where(Lancement.date_reference >= du)
+    if au:
+        stmt = stmt.where(Lancement.date_reference <= au)
+    if campagne_id:
+        stmt = stmt.where(Lancement.campagne_id == campagne_id)
+    lignes = list(db.scalars(stmt.order_by(Lancement.date_reference.desc(), Lancement.id.desc())))
+    a_distribuer = sum(1 for l in lignes if not l.equipes)
+    if etat == "a_distribuer":
+        lignes = [l for l in lignes if not l.equipes]
+    elif etat == "distribues":
+        lignes = [l for l in lignes if l.equipes]
+    total = len(lignes)
+    pages = max(1, -(-total // taille))
+    page = max(1, min(page, pages))
+    return {"total": total, "page": page, "pages": pages, "taille": taille, "a_distribuer": a_distribuer,
+            "lignes": [_ligne_distribution(db, l) for l in lignes[(page - 1) * taille: page * taille]]}
+
+
+@router.get("/distribution/options")
+def options_distribution(db: Session = Depends(get_db), u: Utilisateur = Depends(distributeurs)):
+    """Campagnes et sites proposés dans les filtres, et les équipes du site du distributeur."""
+    globale = perimetre.vision_globale(db, u)
+    lancs = select(Lancement).where(Lancement.statut == "valide")
+    if not globale:
+        lancs = lancs.where(Lancement.site_executant_id == u.site_id)
+    ls = list(db.scalars(lancs))
+    camp = {l.campagne_id: l.campagne.nom for l in ls}
+    sites = {l.site_executant_id for l in ls if l.site_executant_id}
+    return {"vision_globale": globale,
+            "campagnes": [{"id": k, "nom": v} for k, v in sorted(camp.items(), key=lambda x: x[1])],
+            "sites": [{"id": s.id, "nom": s.nom} for s in db.scalars(select(Site).where(Site.id.in_(sites or {-1})).order_by(Site.nom))]}
+
+
+class LotIn(BaseModel):
+    equipe_id: int
+    nombre: int | None = None
+
+
+class DistributionIn(BaseModel):
+    lots: list[LotIn] = []
+
+
+class DistributionLot(BaseModel):
+    lancements: list[int]
+    equipe_id: int
+
+
+@router.post("/distribution/en-lot")
+def distribuer_en_lot(data: DistributionLot, db: Session = Depends(get_db), u: Utilisateur = Depends(distributeurs)):
+    """Plusieurs lancements confiés en entier à une même équipe."""
+    if not data.lancements:
+        raise HTTPException(400, "Cochez au moins un lancement.")
+    faits = []
+    for lid in data.lancements:
+        l = db.get(Lancement, lid) or _404_lancement()
+        r = distribution.distribuer(db, u, l, [{"equipe_id": data.equipe_id}])
+        faits.append({"lancement_id": lid, **r})
+    return {"lancements": len(faits), "entrees": sum(sum(f["lots"].values()) for f in faits),
+            "avertissements": sorted({a for f in faits for a in f["avertissements"]})}
+
+
+def _404_lancement():
+    raise HTTPException(404, "Lancement introuvable.")
 
 
 class LancementIn(BaseModel):
@@ -372,3 +475,17 @@ def assigner(lid: int, data: Assignation, db: Session = Depends(get_db),
     l = _lancement(db, lid, u, execution=True)
     r = perimetre.assigner(db, u, l, data.site_id, data.equipes)
     return {**r, "lancement": _l(db, l)}
+
+
+@router.get("/{lid}/distribution")
+def lire_distribution(lid: int, db: Session = Depends(get_db), u: Utilisateur = Depends(distributeurs)):
+    l = db.get(Lancement, lid) or _404_lancement()
+    distribution.verifier(db, u, l)
+    return {**_ligne_distribution(db, l), "equipes": _equipes_site(db, l.site_executant_id)}
+
+
+@router.put("/{lid}/distribution")
+def distribuer(lid: int, data: DistributionIn, db: Session = Depends(get_db), u: Utilisateur = Depends(distributeurs)):
+    l = db.get(Lancement, lid) or _404_lancement()
+    r = distribution.distribuer(db, u, l, [x.model_dump() for x in data.lots])
+    return {**r, "lancement": _ligne_distribution(db, l)}

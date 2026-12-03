@@ -81,6 +81,8 @@ def servir_suivant(db: Session, agent: Utilisateur, now: datetime | None = None)
             Entree.statut.in_(SERVABLES),
             or_(Entree.prochaine_tentative_a.is_(None), Entree.prochaine_tentative_a <= now),
             or_(Entree.attribuee_a.is_(None), Entree.attribuee_a == agent.id),
+            # Lot d'équipe (distribution) : seulement les entrées de son équipe
+            or_(Entree.equipe_id.is_(None), Entree.equipe_id == agent.equipe_id),
             or_(Entree.rappel_agent_id.is_(None), Entree.rappel_agent_id == agent.id,
                 Entree.rappel_a <= now - reserve_rappel),
         )

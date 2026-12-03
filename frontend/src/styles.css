@@ -86,6 +86,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--orange); width
 input.num { width: 90px; text-align: right; }
 label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text); }
 label.field > input, label.field > select { font-size: 14px; font-weight: 400; }
+/* Même présentation pour un champ qui n'est pas un <label> (ex. un composant de sélection) */
+div.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text); }
 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
