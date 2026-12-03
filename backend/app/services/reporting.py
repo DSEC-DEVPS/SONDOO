@@ -20,7 +20,6 @@ from ..models import (
     QuestionnaireVersion,
     Reponse,
     StatutAgentHisto,
-    SuiviClient,
     Tentative,
     Utilisateur,
 )
@@ -523,29 +522,6 @@ def verbatims(db: Session, f: Filtres, recherche: str | None = None, note: str |
                             "agent": noms.get(lot.agent_final.get(e.id))})
     res.sort(key=lambda x: x["date"], reverse=True)
     return res[:limite]
-
-
-# --- Clients très insatisfaits (F-06) ------------------------------------------------------
-
-
-def verifier_insatisfaction(db: Session, e: Entree) -> SuiviClient | None:
-    """Note de satisfaction au plus bas (rang 1) ou NPS de 0 à 3 : remonté au gestionnaire pour action."""
-    d = _Definitions(db)(e.questionnaire_version_id)["indicateurs"]
-    valeurs = {r.question: r.valeur for r in db.scalars(select(Reponse).where(Reponse.entree_id == e.id))}
-    motifs = []
-    if (q := d.get("CSAT")) and rang(q, valeurs.get(q["code"])) == 1:
-        motifs.append(f"{q['code']} : {valeurs[q['code']]}")
-    if (q := d.get("NPS")) and valeurs.get(q["code"]) not in (None, ""):
-        try:
-            if int(valeurs[q["code"]]) <= 3:
-                motifs.append(f"{q['code']} : NPS {valeurs[q['code']]}")
-        except (TypeError, ValueError):
-            pass
-    if not motifs or db.scalar(select(SuiviClient).where(SuiviClient.entree_id == e.id)):
-        return None
-    s = SuiviClient(entree_id=e.id, motif=" ; ".join(motifs))
-    db.add(s)
-    return s
 
 
 AXES_FILTRES = ("campagne_id", "lancement_id", "ligne", *AXES_DONNEES, "agent_id")

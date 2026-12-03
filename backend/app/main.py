@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from .db import SessionLocal
-from .routers import admin, agent, auth, campagnes, droits, lancements, modeles, referentiels, reporting, sources, supervision
+from .routers import admin, agent, auth, campagnes, causes, droits, lancements, modeles, referentiels, reporting, sources, supervision
 from .seed import initialiser
 
 
@@ -22,7 +22,7 @@ async def cycle_de_vie(_: FastAPI):
 app = FastAPI(title="SONDOO", description="Plateforme de gestion des sondages clients", version="1.0.0",
               docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=cycle_de_vie)
 
-for r in (auth, admin, droits, sources, modeles, campagnes, referentiels, lancements, agent, supervision, reporting):
+for r in (auth, admin, droits, sources, modeles, campagnes, referentiels, lancements, agent, supervision, reporting, causes):
     app.include_router(r.router)
 app.include_router(reporting.conservation_router)
 

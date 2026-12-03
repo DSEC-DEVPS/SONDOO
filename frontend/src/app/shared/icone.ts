@@ -13,6 +13,8 @@ const TRACES: Record<string, string> = {
   droits: 'M12 3 4 6v5c0 5 3.4 8.8 8 10 4.6-1.2 8-5 8-10V6l-8-3Z M9 12l2 2 4-4',
   referentiels: 'M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01',
   reporting: 'M4 20V11 M10 20V4 M16 20v-6 M21 20H3',
+  // Loupe et point d'exclamation : chercher la cause d'une insatisfaction
+  causes: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z M15.5 15.5 21 21 M10.5 7.5v4 M10.5 14h.01',
   comptes: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z M4 21a8 8 0 0 1 16 0',
   exclusions: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M5.6 5.6l12.8 12.8',
   conservation: 'M3 4h18v4H3z M5 8v12h14V8 M10 12h4',

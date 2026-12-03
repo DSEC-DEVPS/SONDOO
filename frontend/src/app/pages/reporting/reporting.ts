@@ -7,7 +7,7 @@ import { Auth, messageErreur } from '../../core/auth';
 import { Courbe, Point } from '../../shared/courbe';
 import { nettoyer, telecharger } from '../../shared/telechargement';
 
-type Onglet = 'tableau' | 'axes' | 'copc' | 'verbatims' | 'agents' | 'clients';
+type Onglet = 'tableau' | 'axes' | 'copc' | 'verbatims' | 'agents';
 
 interface Indicateur { cle: string; libelle: string; type: 'pct' | 'nombre' | 'nps'; sens: 1 | -1; aide: string }
 
@@ -208,21 +208,6 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
           </div>
         }
 
-        @case ('clients') {
-          <div class="card">
-            <div class="row"><h2 style="margin:0">Clients très insatisfaits</h2><span class="spacer"></span>
-              <select [(ngModel)]="statutClients" (ngModelChange)="chargerClients()"><option value="ouvert">À traiter</option><option value="tous">Tous</option></select></div>
-            <p class="sub">Note de satisfaction la plus basse, ou NPS de 0 à 3 : à confier au service concerné.</p>
-            <table>
-              <tr><th>Date</th><th>Campagne</th><th>Numéro</th><th>Ticket</th><th>Réponse</th><th>Action</th></tr>
-              @for (c of clients(); track c.id) {
-                <tr><td>{{ c.date | date: 'dd/MM HH:mm' }}</td><td>{{ c.campagne }} · {{ c.ligne }}</td><td class="mono">{{ c.numero }}</td>
-                  <td class="sub">{{ c.donnees?.motif }} · {{ c.donnees?.numero_case }}</td><td><span class="badge danger">{{ c.motif }}</span></td>
-                  <td>@if (c.statut === 'ouvert') { <button (click)="traiterClient(c)">Noter l'action</button> } @else { <span class="sub">{{ c.action }}</span> }</td></tr>
-              } @empty { <tr><td colspan="6" class="empty">Aucun client à traiter.</td></tr> }
-            </table>
-          </div>
-        }
 
       }
     </div>
@@ -274,7 +259,6 @@ export class Reporting {
   copc = signal<any[]>([]);
   verbatims = signal<any[]>([]);
   productivite = signal<any[]>([]);
-  clients = signal<any[]>([]);
   courbeSur = signal('csat');
   erreur = signal('');
   message = signal('');
@@ -283,12 +267,10 @@ export class Reporting {
   moisCopc = iso(new Date()).slice(0, 7);
   recherche = '';
   note: string | null = null;
-  statutClients = 'ouvert';
 
   onglets = computed<[Onglet, string][]>(() => {
     const o: [Onglet, string][] = [['tableau', 'Tableau de bord'], ['axes', 'Par axe'], ['copc', 'Suivi COPC'], ['verbatims', 'Verbatims']];
     if (!this.auth.est('agent')) o.push(['agents', 'Agents']);
-    if (this.auth.peut('reporting.clients')) o.push(['clients', 'Clients très insatisfaits']);
     return o;
   });
   indicateurCourbe = computed(() => INDICATEURS.find((i) => i.cle === this.courbeSur())!);
@@ -415,7 +397,6 @@ export class Reporting {
       case 'copc': return this.chargerCopc();
       case 'verbatims': return this.chargerVerbatims();
       case 'agents': this.productivite.set((await this.lire<any[]>('/api/reporting/productivite')) ?? []); break;
-      case 'clients': return this.chargerClients();
     }
   }
   async chargerDimension() {
@@ -426,9 +407,6 @@ export class Reporting {
   }
   async chargerVerbatims() {
     this.verbatims.set((await this.lire<any[]>('/api/reporting/verbatims', { recherche: this.recherche, note: this.note })) ?? []);
-  }
-  async chargerClients() {
-    this.clients.set(await firstValueFrom(this.http.get<any[]>('/api/reporting/clients', { params: { statut: this.statutClients } })));
   }
 
   controlesTermines = false;
@@ -451,11 +429,5 @@ export class Reporting {
     this.f.debut = `${valeur}-01`;
     this.f.fin = iso(new Date(a, m, 0));
     this.chargerAxes();
-  }
-  async traiterClient(c: any) {
-    const action = prompt('Action menée auprès du client (transmis au service, rappel, geste commercial…) :');
-    if (!action) return;
-    await firstValueFrom(this.http.post(`/api/reporting/clients/${c.id}/traiter`, { action }));
-    this.chargerClients();
   }
 }

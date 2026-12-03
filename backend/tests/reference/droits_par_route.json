@@ -197,11 +197,6 @@
   "responsable",
   "superviseur"
  ],
- "GET /api/reporting/clients": [
-  "admin",
-  "gestionnaire",
-  "responsable"
- ],
  "GET /api/reporting/copc": [
   "admin",
   "agent",
@@ -471,11 +466,6 @@
   "responsable"
  ],
  "POST /api/referentiels/listes": [
-  "admin",
-  "gestionnaire",
-  "responsable"
- ],
- "POST /api/reporting/clients/{sid}/traiter": [
   "admin",
   "gestionnaire",
   "responsable"

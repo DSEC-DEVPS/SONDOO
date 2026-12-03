@@ -52,7 +52,7 @@ Adminer s'arrête seul avec `docker compose stop adminer`.
 docker compose up -d --build
 ```
 
-Au démarrage, l'API applique les migrations (`alembic upgrade head`, jusqu'à la 0010) puis complète les données de référence (`python -m app.seed`) sans toucher à ce qui existe :
+Au démarrage, l'API applique les migrations (`alembic upgrade head`, jusqu'à la 0011) puis complète les données de référence (`python -m app.seed`) sans toucher à ce qui existe :
 les cinq campagnes deviennent des modèles système, les profils de droits reproduisent exactement les droits des six rôles, un site « Siège » (vision globale, exécutant par défaut) reçoit tout ce qui existait, et les règles de cohérence d'exemple sont proposées dans des **brouillons** de questionnaire, jamais publiées d'office. Sauvegardez la base avant la mise à jour.
 
 ### Campagne d'exemple « Max It »
@@ -107,7 +107,7 @@ Déclare une source « Souscriptions Max It », un modèle et une campagne d'exe
   - suivi COPC avec projection de fin de mois, productivité des agents, verbatims avec recherche ;
   - export Excel ou CSV de chaque tableau, filtres appliqués ;
   - pour un mois, le raccourci « Mois » des filtres puis « Tout le tableau de bord » (le rapport mensuel figé a été retiré : il ignorait le périmètre) ;
-  - clients très insatisfaits remontés au gestionnaire (F-06) ;
+  - causes d'insatisfaction (menu à part) : clients dont la CSAT, le NPS ou le FCR est alarmant, analysés par indicateur sur une arborescence de 4 niveaux propre à chaque campagne, avec export ;
   - périmètre du rôle appliqué par le serveur : un superviseur voit son équipe, un agent ses chiffres, et le lecteur ne voit jamais de numéro, y compris dans les verbatims et les exports.
 - **Conservation des données (3.3)** :
   - export à la demande, sur n'importe quelle période et pour une ou plusieurs campagnes, dans un ZIP : un classeur par lancement (une feuille par base, plus les tentatives, les réponses et la grille de quotas), un par campagne pour le DEJA SONDE, un par type de source ;
@@ -142,7 +142,7 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # sous L
 .venv/Scripts/python -m pytest
 ```
 
-Les 134 tests reprennent les exemples chiffrés et les critères de recette du cahier des charges : normalisation, exclusion à 44 et 46 jours, grilles chaud (700) et SVI (planchers, 13 manquants redistribués), logique conditionnelle et conditions relevées dans les questionnaires du métier, « Autre » à préciser, versions et droits de publication, duplication, bases SVI, parcours complets du froid, du chaud, du SVI, de Dimelo et de l'OE, alertes, relectures, corrections, contre-appels, signalements et portefeuilles, CSAT et FCR identiques au calcul à la main, droits du lecteur, exports, conservation avec suppression contrôlée, 3 tentatives puis « Injoignable », sécurité.
+Les 138 tests reprennent les exemples chiffrés et les critères de recette du cahier des charges : normalisation, exclusion à 44 et 46 jours, grilles chaud (700) et SVI (planchers, 13 manquants redistribués), logique conditionnelle et conditions relevées dans les questionnaires du métier, « Autre » à préciser, versions et droits de publication, duplication, bases SVI, parcours complets du froid, du chaud, du SVI, de Dimelo et de l'OE, alertes, relectures, corrections, contre-appels, signalements et portefeuilles, CSAT et FCR identiques au calcul à la main, droits du lecteur, exports, conservation avec suppression contrôlée, 3 tentatives puis « Injoignable », sécurité.
 S'y ajoutent, pour les évolutions : la comparaison de chaque campagne historique avec une copie figée de l'ancien moteur (`tests/reference/ancien_moteur.py`), l'équivalence des droits route par route avec l'ancien contrôle par rôle (`tests/reference/droits_par_route.json`), les sites de bout en bout, les règles de cohérence (poste, serveur, contradictions), l'export « Sondages complets », les filtres en cascade et le cycle des anomalies.
 
 Mesures faites sur la pile Docker de développement :

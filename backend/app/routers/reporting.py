@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Campagne, Entree, Fichier, Lancement, SuiviClient, Utilisateur
+from ..models import Campagne, Entree, Fichier, Lancement, Utilisateur
 from ..security import a as a_droit, permission
 from ..services import conservation, fichiers, perimetre, sondages_complets
 from ..services import reporting as r
@@ -17,7 +17,6 @@ from ..services.audit import journaliser
 
 router = APIRouter(prefix="/api/reporting", tags=["reporting"])
 lecteurs = permission("reporting.consulter")
-pilotage = permission("reporting.clients")
 
 
 def _anonyme(db: Session, u: Utilisateur) -> bool:
@@ -255,46 +254,6 @@ def _sondages_complets(f: r.Filtres, db: Session, u: Utilisateur, format: str, c
     nom = f"SONDOO_sondages_complets{'_lancement' + str(f.lancement_id) if f.lancement_id else ''}_{f.debut:%Y%m%d}-{f.fin:%Y%m%d}.xlsx"
     return Response(contenu, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{nom}"'})
-
-
-# --- Clients très insatisfaits (F-06) ---------------------------------------------------
-
-
-@router.get("/clients")
-def clients(statut: str = "ouvert", db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
-    stmt = (select(SuiviClient, Entree, Lancement).join(Entree, Entree.id == SuiviClient.entree_id)
-            .join(Lancement, Lancement.id == Entree.lancement_id).order_by(SuiviClient.id.desc()).limit(500))
-    visibles = perimetre.lancements_visibles(db, u)
-    if visibles is not None:
-        stmt = stmt.where(Lancement.id.in_(visibles or {-1}))
-    if statut != "tous":
-        stmt = stmt.where(SuiviClient.statut == statut)
-    noms = {c.id: c.nom for c in db.scalars(select(Campagne))}
-    voir = a_droit(db, u, "reporting.voir_numeros")
-    return [{"id": s.id, "entree_id": e.id, "campagne": noms[l.campagne_id], "ligne": e.ligne, "motif": s.motif,
-             "donnees": e.donnees, "numero": e.numero if voir else f"{e.numero[:2]} •• •• {e.numero[-2:]}",
-             "date": s.cree_le, "statut": s.statut, "action": s.action}
-            for s, e, l in db.execute(stmt)]
-
-
-class Action(BaseModel):
-    action: str
-
-
-@router.post("/clients/{sid}/traiter")
-def traiter_client(sid: int, data: Action, db: Session = Depends(get_db), u: Utilisateur = Depends(pilotage)):
-    s = db.get(SuiviClient, sid)
-    if s is None:
-        raise HTTPException(404, "Introuvable.")
-    visibles = perimetre.lancements_visibles(db, u)
-    if visibles is not None and db.get(Entree, s.entree_id).lancement_id not in visibles:
-        raise HTTPException(403, "Ce client relève d'un lancement hors de votre site.")
-    if not data.action.strip():
-        raise HTTPException(400, "Indiquez l'action menée.")
-    s.statut, s.action, s.traite_par, s.traite_le = "traite", data.action.strip(), u.id, datetime.now()
-    journaliser(db, u.id, "client.insatisfait", f"entree:{s.entree_id}", commentaire=s.action)
-    db.commit()
-    return {"ok": True}
 
 
 # --- Fichiers (archives de conservation) -----------------------------------------------------

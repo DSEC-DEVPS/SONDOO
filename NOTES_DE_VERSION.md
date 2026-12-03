@@ -1,11 +1,11 @@
 # SONDOO – Notes de version : évolutions de novembre 2026
 
 Livraison unique regroupant sept chantiers, faite sur le code reçu (`SONDOO.zip`).
-Migrations : **0005 à 0010**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
+Migrations : **0005 à 0011**, appliquées automatiquement au démarrage de l'API, suivies d'un complément des données de référence (`app.seed`) qui ne modifie rien d'existant.
 Sauvegardez la base avant de mettre à jour.
 
 Vérifications faites :
-- **Tests automatiques** : 134 tests passent, contre 63 au départ.
+- **Tests automatiques** : 138 tests passent, contre 63 au départ.
 - **Migrations sur MariaDB 10.11** :
   - la base de départ est au schéma reçu (0004), avec un lancement validé par l'ancien code ;
   - les migrations ont été appliquées, annulées, puis réappliquées ;
@@ -233,6 +233,38 @@ Adminer démarre avec `docker compose up -d`, sur <http://localhost:8081>. Il n'
 - **Raccourci « Mois »** dans les filtres : il règle la période du 1er au dernier jour du mois. « Tout le tableau de bord » donne alors l'équivalent complet de l'ancien rapport, dans le périmètre de chacun.
 - **Boutons d'export** regroupés en haut à droite de la page, sous « Exporter en Excel, selon les filtres » : « Tout le tableau de bord » et « Sondages complets » (avec l'option « contrôles terminés seulement » juste dessous). Les filtres ne portent plus que les filtres.
 - **Libérer l'outil** : en mode « Exporter puis libérer », l'écran Conservation rappelle que seuls les indicateurs mensuels resteront calculables, et recommande de faire « Tout le tableau de bord » sur chaque mois concerné avant de supprimer.
+
+---
+
+## Causes d'insatisfaction (demande du 3 décembre)
+
+Nouveau menu **Analyse › Causes d'insatisfaction**, sur le modèle de la Business Intelligence de QUALITUS : ici, l'équivalent d'une évaluation est l'entrée d'un client insatisfait.
+
+**Qui est à analyser** : tout client sondé dont un indicateur est alarmant. Quatre badges, recalculés selon les filtres et cliquables pour filtrer la liste :
+- **Client très insatisfait** (CSAT 1) et **Client insatisfait** (CSAT 2), qui forment la DSAT ;
+- **Détracteur** (NPS de 0 à 6) ;
+- **Non résolu au 1er contact** (FCR « Non »).
+
+**Une analyse par indicateur** : un client à la fois en DSAT et en FCR « Non » a deux analyses indépendantes ; analyser l'une ne le retire pas de l'autre liste.
+
+**Onglets**
+- **À analyser** : filtres campagne, lancement, dates de sondage ; pagination par 10. Un clic sur la ligne ouvre, sur la même page, le formulaire d'analyse et la fiche du client (réponses, verbatims) ; la ligne reste surlignée.
+- **Analysées** : mêmes filtres, badges par indicateur, colonnes causes, commentaire, action, auteur ; **export Excel** selon les filtres.
+- **Arborescence des causes** : une arborescence par campagne et par indicateur, sur **4 niveaux de listes liées** (chaque liste n'affiche que la suite du choix précédent). Ajouter, renommer, supprimer (avec la suite, après confirmation), et **Copier depuis** une autre campagne ou un autre indicateur.
+
+**Règles**
+- La cause se choisit jusqu'au dernier niveau de sa branche ; le **commentaire est obligatoire** ; l'« action menée auprès du client » est facultative.
+- Les libellés choisis sont recopiés sur l'analyse : renommer ou supprimer une option ne change pas les analyses passées.
+- Sans arborescence pour la campagne et l'indicateur, l'analyse se fait avec le commentaire seul.
+- Une analyse se modifie ensuite (journal : auteur, date, avant / après).
+- Les analyses partent avec leurs entrées à la libération de l'outil ; elles figurent dans l'archive (feuille « Analyses de causes » du classeur du lancement).
+
+**Droits** (matrice, réglables par profil ou par compte) :
+- **Consulter les analyses de causes** (et les exporter) : gestionnaire, responsable, lecteur ;
+- **Analyser la cause d'un client insatisfait** : gestionnaire, responsable ;
+- **Paramétrer l'arborescence des causes** : gestionnaire, pour les campagnes de son site.
+
+**Retiré** : l'onglet « Clients très insatisfaits » du Reporting et son droit. La **migration 0011** reprend les suivis déjà traités en analyses (DSAT ou NPS, avec leur action et le commentaire « Repris de l'ancien suivi des clients très insatisfaits », sans cause) ; les clients encore ouverts réapparaissent d'eux-mêmes dans « À analyser ». Testée sur MariaDB (appliquée, annulée, réappliquée ; `alembic check` sans écart).
 
 ---
 

@@ -26,6 +26,7 @@ MODULES = {
     "poste": "Poste agent",
     "supervision": "Supervision",
     "reporting": "Reporting",
+    "causes": "Causes d'insatisfaction",
     "conservation": "Conservation des données",
     "admin": "Administration",
 }
@@ -75,7 +76,10 @@ PERMISSIONS: list[tuple[str, str, tuple[str, ...]]] = [
     ("reporting.sondages_complets", "Exporter les sondages complets (réponses, commentaires, corrections, contrôles)", (G, R, S, L)),
     # En clair pour tous par défaut (écrans et exports) ; la matrice permet encore de masquer pour un profil ou un compte
     ("reporting.voir_numeros", "Voir les numéros des clients en clair", FAMILLES),
-    ("reporting.clients", "Suivre les clients très insatisfaits", (G, R)),
+
+    ("causes.consulter", "Voir les analyses de causes d'insatisfaction et les exporter", (G, R, L)),
+    ("causes.analyser", "Analyser la cause d'un client insatisfait, modifier une analyse", (G, R)),
+    ("causes.parametrer", "Paramétrer l'arborescence des causes d'une campagne", (G,)),
 
     ("conservation.exporter", "Exporter les données (archive)", (R,)),
     ("conservation.liberer", "Exporter puis supprimer les données (libérer l'outil)", (R,)),

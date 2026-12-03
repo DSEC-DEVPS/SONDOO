@@ -39,7 +39,7 @@ def test_admin_peut_tout_faire(client, db):
                        json={"agent_id": agents[0]["id"], "lancement_id": lid, "nombre": 2}).json()["attribuees"] == 2
     # L'admin voit les numéros, les clients insatisfaits, le reporting complet
     assert "•" not in client.get(f"/api/lancements/{lid}/entrees", headers=adm).json()[0]["numero"]
-    assert client.get("/api/reporting/clients", headers=adm).status_code == 200
+    assert client.get("/api/causes/a-analyser", headers=adm).status_code == 200
     assert client.get("/api/reporting/export", headers=adm, params={"vue": "tout"}).status_code == 200
     # Responsable : annulation d'un lancement
     assert client.post(f"/api/lancements/{lid}/annuler", headers=adm, json={"motif": "test"}).status_code == 200

@@ -10,7 +10,7 @@ interface Lien {
   libelle: string | Partial<Record<Role | 'defaut', string>>;
   icone: string;
   /** Permission de la matrice des droits qui donne accès à l'écran */
-  perm: string;
+  perm: string | string[];
   compteur?: 'supervision' | 'rappels';
 }
 interface Section { titre: string; liens: Lien[]; campagnes?: boolean }
@@ -38,7 +38,8 @@ const MENU: Section[] = [
   {
     titre: 'Analyse',
     liens: [{ lien: '/reporting', libelle: { agent: 'Mes chiffres', superviseur: "Chiffres de l'équipe", defaut: 'Tableaux de bord' },
-      icone: 'reporting', perm: 'reporting.consulter' }],
+      icone: 'reporting', perm: 'reporting.consulter' },
+      { lien: '/causes', libelle: "Causes d'insatisfaction", icone: 'causes', perm: ['causes.consulter', 'causes.analyser', 'causes.parametrer'] }],
   },
   {
     titre: 'Administration',
@@ -297,7 +298,7 @@ export class Shell {
   menu = computed(() => {
     const r = this.auth.role();
     if (!r) return [];
-    return MENU.map((s) => ({ ...s, liens: s.liens.filter((l) => this.auth.peut(l.perm)) }))
+    return MENU.map((s) => ({ ...s, liens: s.liens.filter((l) => this.auth.peut(...([] as string[]).concat(l.perm))) }))
       .filter((s) => (s.campagnes ? this.auth.peut('campagnes.consulter') && this.campagnes().length > 0 : s.liens.length > 0));
   });
   initiales = computed(() => (this.auth.utilisateur()?.nom ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((m) => m[0]).join('').toUpperCase());

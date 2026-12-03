@@ -17,6 +17,7 @@ from ..models import (
     TypeSource,
     Alerte,
     Campagne,
+    AnalyseCause,
     Candidat,
     Controle,
     DejaSonde,
@@ -28,7 +29,6 @@ from ..models import (
     JustificationCoherence,
     Reponse,
     Signalement,
-    SuiviClient,
     Tentative,
 )
 from . import fichiers, reporting
@@ -94,6 +94,7 @@ def exporter(db: Session, campagnes: list[int], debut: date, fin: date, mode: st
         c_rep = _colonnes(Reponse)
         c_quota = _colonnes(Quota)
         c_just = _colonnes(JustificationCoherence)
+        c_cause = _colonnes(AnalyseCause)
         for l in lancements:
             entrees = list(db.scalars(select(Entree).where(Entree.lancement_id == l.id).order_by(Entree.id)))
             ids = [e.id for e in entrees]
@@ -114,13 +115,18 @@ def exporter(db: Session, campagnes: list[int], debut: date, fin: date, mode: st
                                       .order_by(JustificationCoherence.id))) if ids else []
             if justifs:
                 feuilles["Justifications"] = (c_just, [_ligne_objet(j, c_just) for j in justifs])
+            causes = list(db.scalars(select(AnalyseCause).where(AnalyseCause.entree_id.in_(ids))
+                                     .order_by(AnalyseCause.id))) if ids else []
+            if causes:
+                feuilles["Analyses de causes"] = (c_cause, [_ligne_objet(a, c_cause) for a in causes])
             feuilles["Grille de quotas"] = (c_quota, [_ligne_objet(q, c_quota) for q in quotas])
             contenu, n = fichiers.classeur(feuilles)
             nom = f"lancements/lancement_{l.id}_{noms[l.campagne_id]}_{l.date_reference:%Y%m%d}.xlsx"
             z.writestr(nom, contenu)
             attendu[f"entree:{l.id}"] = len(entrees)
             ecrit[f"entree:{l.id}"] = sum(v for k, v in n.items()
-                                          if k not in ("Tentatives", "Réponses", "Grille de quotas", "Justifications"))
+                                          if k not in ("Tentatives", "Réponses", "Grille de quotas", "Justifications",
+                                                       "Analyses de causes"))
             attendu[f"tentative:{l.id}"], ecrit[f"tentative:{l.id}"] = len(tents), n["Tentatives"]
             attendu[f"reponse:{l.id}"], ecrit[f"reponse:{l.id}"] = len(reps), n["Réponses"]
 
@@ -190,7 +196,7 @@ def _supprimer(db: Session, lancements: list[Lancement], campagnes: list[int], d
         db.execute(delete(Tentative).where(Tentative.entree_id.in_(lot)))
         db.execute(delete(Controle).where(Controle.entree_id.in_(lot)))
         db.execute(delete(Signalement).where(Signalement.entree_id.in_(lot)))
-        db.execute(delete(SuiviClient).where(SuiviClient.entree_id.in_(lot)))
+        db.execute(delete(AnalyseCause).where(AnalyseCause.entree_id.in_(lot)))
         db.execute(update(NumeroPermanent).where(NumeroPermanent.entree_id.in_(lot)).values(entree_id=None))
         # Le DEJA SONDE récent reste, sinon l'exclusion ne fonctionnerait plus ; il perd seulement son lien à l'entrée
         gardes_ds += db.execute(update(DejaSonde).where(DejaSonde.entree_id.in_(lot), DejaSonde.date > limite)

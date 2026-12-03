@@ -654,19 +654,40 @@ class IndicateurMensuel(Base):
     calcule_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
 
 
-class SuiviClient(Base):
-    """Client très insatisfait (note de 1, ou NPS de 0 à 3), remonté au gestionnaire pour action (F-06)."""
+class CauseOption(Base):
+    """Option de l'arborescence des causes d'insatisfaction : une arborescence par campagne et par indicateur
+    (DSAT, NPS, FCR), sur 4 niveaux de listes liées (le niveau 1 n'a pas de parent)."""
 
-    __tablename__ = "suivi_client"
+    __tablename__ = "cause_option"
     id: Mapped[int] = mapped_column(primary_key=True)
-    entree_id: Mapped[int] = mapped_column(ForeignKey("entree.id"), unique=True)
-    motif: Mapped[str] = mapped_column(String(255))
-    statut: Mapped[str] = mapped_column(String(20), default="ouvert", index=True)  # ouvert | traite
-    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
-    traite_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
-    traite_le: Mapped[datetime | None] = mapped_column(DateTime)
-    action: Mapped[str | None] = mapped_column(String(500))
+    campagne_id: Mapped[int] = mapped_column(ForeignKey("campagne.id"), index=True)
+    indicateur: Mapped[str] = mapped_column(String(10))  # DSAT | NPS | FCR
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("cause_option.id"), index=True)
+    niveau: Mapped[int] = mapped_column(Integer)  # 1 à 4
+    libelle: Mapped[str] = mapped_column(String(200))
+    ordre: Mapped[int] = mapped_column(Integer, default=0)
 
+
+class AnalyseCause(Base):
+    """Analyse de la cause d'un indicateur alarmant d'une entrée : une par entrée et par indicateur.
+    Les libellés choisis sont recopiés, pour qu'une modification de l'arborescence ne change pas l'analyse."""
+
+    __tablename__ = "analyse_cause"
+    __table_args__ = (UniqueConstraint("entree_id", "indicateur", name="uq_analyse_entree_indicateur"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entree_id: Mapped[int] = mapped_column(ForeignKey("entree.id"), index=True)
+    indicateur: Mapped[str] = mapped_column(String(10))  # DSAT | NPS | FCR
+    valeur: Mapped[str | None] = mapped_column(String(100))  # réponse du client au moment de l'analyse
+    niveau1: Mapped[str | None] = mapped_column(String(200))
+    niveau2: Mapped[str | None] = mapped_column(String(200))
+    niveau3: Mapped[str | None] = mapped_column(String(200))
+    niveau4: Mapped[str | None] = mapped_column(String(200))
+    commentaire: Mapped[str] = mapped_column(Text)
+    action: Mapped[str | None] = mapped_column(String(500))  # action menée auprès du client
+    auteur_id: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    cree_le: Mapped[datetime] = mapped_column(DateTime, default=maintenant)
+    modifie_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateur.id"))
+    modifie_le: Mapped[datetime | None] = mapped_column(DateTime)
 
 class Fichier(Base):
     """Fichier produit par SONDOO et téléchargeable depuis l'outil : export de conservation."""

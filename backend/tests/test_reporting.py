@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 from sqlalchemy import func, select
 
 from app.models import (
+    AnalyseCause,
     DejaSonde,
     Entree,
     Fichier,
@@ -14,7 +15,6 @@ from app.models import (
     Lancement,
     NumeroPermanent,
     SrcTicketCloture,
-    SuiviClient,
     Utilisateur,
 )
 from app.services import file_appel, reporting
@@ -77,10 +77,8 @@ def test_indicateurs_calcul_a_la_main(client, db):
     # COPC : 5 sondés pour un objectif mensuel de 1 313 sur BACK OFFICE_CM
     copc = {x["ligne"]: x for x in client.get("/api/reporting/copc", headers=g).json() if x["campagne_id"] == campagne.id}
     assert copc["BACK OFFICE_CM"]["sondes"] == 5 and copc["BACK OFFICE_CM"]["objectif"] == 1313
-    # F-06 : le client « Très insatisfait » est remonté au gestionnaire
-    clients = client.get("/api/reporting/clients", headers=g).json()
-    assert len(clients) == 1 and "Très insatisfait" in clients[0]["motif"]
-    assert client.post(f"/api/reporting/clients/{clients[0]['id']}/traiter", headers=g, json={"action": "Rappel par le BO"}).status_code == 200
+    # Les clients insatisfaits se suivent désormais dans « Causes d'insatisfaction »
+    assert client.get("/api/reporting/clients", headers=g).status_code in (404, 405)
 
 
 def test_nps():
@@ -103,7 +101,7 @@ def test_droits_et_verbatims(client, db):
                       json={"accorde": False}).status_code == 200
     vl = client.get("/api/reporting/verbatims", headers=connecter(client, "lecteur")).json()
     assert vl and "76 12" not in vl[0]["texte"] and vl[0]["entree_id"] is None
-    assert client.get("/api/reporting/clients", headers=lec).status_code == 403
+    assert client.get("/api/causes/a-analyser", headers=lec).status_code == 403
     assert client.get("/api/reporting/synthese", headers=lec).json()["indicateurs"]["sondees"] == 5
     # L'agent ne voit que ses chiffres
     a2 = connecter(client, "agent2")
@@ -152,7 +150,7 @@ def test_conservation(client, db):
     assert db.scalar(select(func.count()).select_from(NumeroPermanent)) == permanents_avant
     assert db.scalar(select(func.count()).select_from(IndicateurMensuel)) > 0
     assert client.get("/api/reporting/serie", headers=resp, params={"pas": "mois"}).json() == serie_avant
-    assert db.scalar(select(func.count()).select_from(SuiviClient)) == 0
+    assert db.scalar(select(func.count()).select_from(AnalyseCause)) == 0
     # Le journal garde la trace de l'export ; un gestionnaire n'y a pas accès
     assert db.scalar(select(func.count()).select_from(Fichier).where(Fichier.type == "archive")) == 2
     assert client.get("/api/conservation/historique", headers=connecter(client, "gestionnaire")).status_code == 403

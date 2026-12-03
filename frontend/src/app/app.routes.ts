@@ -24,6 +24,7 @@ export const routes: Routes = [
       { path: 'admin/utilisateurs', canActivate: [permis('admin.utilisateurs')], loadComponent: () => import('./pages/admin/utilisateurs').then((m) => m.Utilisateurs) },
       { path: 'admin/exclusions', canActivate: [permis('admin.exclusions')], loadComponent: () => import('./pages/admin/exclusions').then((m) => m.Exclusions) },
       { path: 'reporting', loadComponent: () => import('./pages/reporting/reporting').then((m) => m.Reporting) },
+      { path: 'causes', canActivate: [permis('causes.consulter', 'causes.analyser', 'causes.parametrer')], loadComponent: () => import('./pages/causes/causes').then((m) => m.Causes) },
       { path: 'conservation', canActivate: [permis('conservation.exporter')], loadComponent: () => import('./pages/admin/conservation').then((m) => m.Conservation) },
       { path: 'admin/sites', canActivate: [permis('admin.sites')], loadComponent: () => import('./pages/admin/sites').then((m) => m.Sites) },
       { path: 'admin/droits', canActivate: [permis('admin.droits')], loadComponent: () => import('./pages/admin/droits').then((m) => m.MatriceDroits) },

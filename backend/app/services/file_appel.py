@@ -243,7 +243,6 @@ def enregistrer_issue(db: Session, e: Entree, agent: Utilisateur, issue: str, ra
         t.signalee, t.motif_signalement = True, f"issue trop rapide ({int(duree)} s)"
 
     if issue == "sonde":
-        from .reporting import verifier_insatisfaction
         from .surveillance import apres_sondage  # imports locaux : ces modules dépendent de celui-ci
 
         _finaliser(db, e, "sondee", now, agent.id)
@@ -252,7 +251,6 @@ def enregistrer_issue(db: Session, e: Entree, agent: Utilisateur, issue: str, ra
                                           message=(v["message"].get("fr") or "")[:500], questions=v["questions"],
                                           justification=justifications[v["code"]], agent_id=agent.id))
         apres_sondage(db, e, t, raison_imposee="incoherence" if a_justifier else None)
-        verifier_insatisfaction(db, e)
     elif issue == "refus":
         _finaliser(db, e, "refus", now, agent.id)
     elif issue == "faux_numero":
